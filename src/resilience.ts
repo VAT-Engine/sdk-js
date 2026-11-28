@@ -110,6 +110,10 @@ export function waitForRetry(ms: number, signal: AbortSignal): Promise<boolean> 
 
 type State = { kind: "closed"; failures: number } | { kind: "open"; until: number } | { kind: "half-open" };
 type CircuitResult = "healthy" | "failure" | "neutral";
+export type CircuitTransition =
+  | { readonly from: "closed" | "half-open"; readonly to: "open" }
+  | { readonly from: "open"; readonly to: "half-open" }
+  | { readonly from: "half-open"; readonly to: "closed" };
 
 export function circuitResult(error: VatTransportError): CircuitResult {
   if (error.status !== undefined && error.status >= 400 && error.status < 500) {
@@ -125,30 +129,35 @@ export class CircuitBreaker {
 
   constructor(private readonly threshold: number, private readonly cooldownMs: number) {}
 
-  acquire(): State {
+  acquire(): { ticket: State; transition?: CircuitTransition } {
     if (this.#state.kind === "half-open") throw new VatTransportError("circuit_open");
     if (this.#state.kind === "open") {
       if (performance.now() < this.#state.until) throw new VatTransportError("circuit_open");
       this.#state = { kind: "half-open" };
+      return { ticket: this.#state, transition: { from: "open", to: "half-open" } };
     }
-    return this.#state;
+    return { ticket: this.#state };
   }
 
   current(ticket: State): boolean {
     return ticket === this.#state;
   }
 
-  finish(ticket: State, result: CircuitResult): void {
+  finish(ticket: State, result: CircuitResult): CircuitTransition | undefined {
     if (!this.current(ticket)) return;
     if (ticket.kind === "half-open") {
       this.#state = result === "healthy" ? { kind: "closed", failures: 0 } : this.open();
+      return { from: "half-open", to: this.#state.kind };
     } else if (ticket.kind === "closed") {
       if (result === "healthy") ticket.failures = 0;
-      if (result === "failure" && ++ticket.failures >= this.threshold) this.#state = this.open();
+      if (result === "failure" && ++ticket.failures >= this.threshold) {
+        this.#state = this.open();
+        return { from: "closed", to: "open" };
+      }
     }
   }
 
-  private open(): State {
+  private open(): Extract<State, { kind: "open" }> {
     return { kind: "open", until: performance.now() + this.cooldownMs };
   }
 }

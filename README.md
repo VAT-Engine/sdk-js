@@ -103,7 +103,9 @@ An integrity mismatch raises `integrity_mismatch`. The SDK returns a sanitized b
 
 ## Diagnostics
 
-Configure the optional `onDiagnostic(event)` observer to record SDK attempts, preflights, retries and outcomes. Events contain the operation template and fixed metadata such as attempt count, status or error kind. The observer receives no keys, URLs, header values, cursor values or payloads. Use `getResponseMetadata()` explicitly when investigating a request and handle those values as potentially sensitive.
+Configure the optional `onDiagnostic(event)` observer to record SDK attempts, preflights, retries, outcomes and circuit transitions. Events contain the operation template and fixed metadata such as attempt count, status or error kind. The observer receives no keys, URLs, context identifiers, header values, cursor values or payloads. The SDK emits diagnostics only when configured. Use `getResponseMetadata()` explicitly when investigating a request and handle those values as potentially sensitive.
+
+The `circuit_transition` event reports `from` and `to` when a call opens a circuit, starts a recovery probe, or closes or reopens the circuit after a probe. A request rejected by an already open circuit produces the usual `circuit_open` failure. Anonymous calls and each credential generation have independent circuits. The operation is the contract template for the call that caused the transition. The event carries no credential or circuit identifier.
 
 ## Build and verify
 

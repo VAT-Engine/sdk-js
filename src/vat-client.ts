@@ -14,7 +14,7 @@ import {
   canReplay, CircuitBreaker, circuitResult, integerInRange, possiblyProcessed, retryable,
   retryDelay, retryPolicy, waitForRetry,
 } from "./resilience.js";
-import type { CircuitOptions, RetryOptions } from "./resilience.js";
+import type { CircuitOptions, CircuitTransition, RetryOptions } from "./resilience.js";
 
 const contextOperation = "GET /v1/auth/context";
 const mutationReplayMs = 30_000;
@@ -38,13 +38,14 @@ export interface VatClientOptions extends HttpTransportOptions {
   readonly strictContext?: TrustedContextBinding;
   readonly retry?: RetryOptions | false;
   readonly circuit?: CircuitOptions;
-  /** SDK lifecycle events. They contain no credentials, cursor values, raw headers or payloads. */
+  /** SDK lifecycle and circuit transition events. They contain no credentials, raw headers or payloads. */
   readonly onDiagnostic?: (event: ClientDiagnostic) => void;
 }
 
 export type ClientDiagnostic =
   | { readonly phase: "preflight"; readonly operation: string }
   | { readonly phase: "attempt" | "retry"; readonly operation: string; readonly attempt: number }
+  | ({ readonly phase: "circuit_transition"; readonly operation: string } & CircuitTransition)
   | { readonly phase: "complete"; readonly operation: string; readonly status: number }
   | { readonly phase: "failure"; readonly operation: string; readonly kind: HttpErrorKind; readonly status?: number };
 
@@ -236,7 +237,8 @@ export function createVatClient(options: VatClientOptions = {}): VatClient {
     strict: TrustedContextBinding | undefined, key: string | undefined): Promise<HttpTransportResponse> {
     if (signal.aborted) throw new VatTransportError("aborted");
     if (performance.now() >= invocation.deadlineAt) throw new VatTransportError("deadline");
-    const ticket = circuit?.acquire();
+    const admission = circuit?.acquire();
+    const ticket = admission?.ticket;
     let health: ReturnType<typeof circuitResult> = "neutral";
     const contract = invocation.prepared.contract;
     const mutation = contract.behavior === "mutation";
@@ -244,6 +246,9 @@ export function createVatClient(options: VatClientOptions = {}): VatClient {
     let uncertain = false;
 
     try {
+      if (admission?.transition && diagnostic) {
+        emit({ phase: "circuit_transition", operation: invocation.operation, ...admission.transition });
+      }
       if (strict && invocation.operation !== contextOperation) {
         // Preflight deliberately observes the actual context. The prepared operation already has the trusted assertion.
         const preflight = runtime.capture(contextOperation, {}, key);
@@ -313,7 +318,8 @@ export function createVatClient(options: VatClientOptions = {}): VatClient {
         }
       }
     } finally {
-      if (ticket) circuit?.finish(ticket, health);
+      const transition = ticket && circuit?.finish(ticket, health);
+      if (transition && diagnostic) emit({ phase: "circuit_transition", operation: invocation.operation, ...transition });
     }
   }
 
