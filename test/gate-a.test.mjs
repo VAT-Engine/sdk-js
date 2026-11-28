@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import process from "node:process";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { URL } from "node:url";
 import { createVatClient } from "../dist/index.js";
 
 const { performance } = globalThis;
@@ -94,4 +95,69 @@ test("Gate A response stall consumes the original deadline and sends no late ret
   assert(performance.now() - started < 2500);
   await connectionClosed;
   assert.equal(requests, 1);
+});
+
+test("Gate A cold start bounds 32 concurrent calls at the default circuit threshold", { timeout: 15_000 }, async (t) => {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  t.mock.method(Math, "random", () => 0);
+  const callCount = 32;
+  const { promise: initialWave, resolve: waveArrived } = Promise.withResolvers();
+  const { promise: probeArrival, resolve: probeArrived } = Promise.withResolvers();
+  const pending = new Map();
+  const attempts = new Map();
+  const transitions = [];
+
+  function respond(res, ok) {
+    res.writeHead(ok ? 200 : 503, { "Content-Type": "application/json" });
+    res.end(ok ? '{"transactions":[],"next_cursor":null}' : '{"error":"fixture_outage","detail":"Synthetic outage"}');
+  }
+  const config = await loopback(t, (req, res) => {
+    assert.equal(req.headers["x-api-key"], "fixture-gate-a-test-key");
+    const cursor = new URL(req.url, "http://127.0.0.1").searchParams.get("cursor");
+    const attempt = (attempts.get(cursor) ?? 0) + 1;
+    attempts.set(cursor, attempt);
+    if (cursor === "probe") return probeArrived(res);
+    if (cursor === "healthy") return respond(res, true);
+    if (attempt > 1) return respond(res, false);
+    pending.set(cursor, res);
+    if (pending.size === callCount) waveArrived();
+  });
+  const client = createVatClient({
+    ...config, apiKey: "fixture-gate-a-test-key", deadlineMs: 45_000, timeoutMs: 45_000,
+    onDiagnostic(event) {
+      if (event.phase === "circuit_transition") transitions.push([event.from, event.to]);
+    },
+  });
+  const cursors = Array.from({ length: callCount }, (_, index) => "cold-" + index);
+  const list = (cursor) => client.transactions.list({ query: { cursor } });
+  const results = cursors.map((cursor) => list(cursor).then(({ kind }) => kind, ({ kind }) => kind));
+  await initialWave;
+  assert.equal(attempts.size, callCount);
+
+  for (const cursor of cursors.slice(0, 4)) respond(pending.get(cursor), false);
+  assert.deepEqual(await Promise.all(results.slice(0, 4)), Array(4).fill("server"));
+  assert.deepEqual(transitions, []);
+  respond(pending.get(cursors[4]), false);
+  assert.equal(await results[4], "server");
+  assert.deepEqual(transitions, [["closed", "open"]]);
+  for (const cursor of cursors.slice(0, 5)) assert.equal(attempts.get(cursor), 3);
+  await assert.rejects(list("blocked-while-open"), { kind: "circuit_open" });
+
+  now += cooldownMs;
+  const recovery = list("probe");
+  const probe = await probeArrival;
+  await assert.rejects(list("blocked-during-probe"), { kind: "circuit_open" });
+  const stale = cursors.slice(5);
+  for (const [index, cursor] of stale.entries()) respond(pending.get(cursor), index % 2 === 0);
+  assert.deepEqual(await Promise.all(results.slice(5)), stale.map((_, index) => index % 2 === 0 ? "json" : "server"));
+  for (const cursor of stale) assert.equal(attempts.get(cursor), 1);
+  assert.deepEqual(transitions, [["closed", "open"], ["open", "half-open"]]);
+  assert.equal(attempts.has("blocked-while-open"), false);
+  assert.equal(attempts.has("blocked-during-probe"), false);
+  respond(probe, true);
+  assert.equal((await recovery).kind, "json");
+  assert.equal((await list("healthy")).kind, "json");
+  assert.deepEqual(transitions, [["closed", "open"], ["open", "half-open"], ["half-open", "closed"]]);
+  assert.equal(Array.from(attempts.values()).reduce((total, count) => total + count, 0), 44);
 });
