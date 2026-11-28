@@ -264,20 +264,37 @@ const exportMethods = generatedOperations
   .filter((operation) => Object.values(operations[operation].responses).some((response) => response.attachment))
   .map((operation) => JSON.stringify(mapping.methods[operation])).sort();
 assert(exportMethods.length > 0);
+const authLabels = { anonymous: "Anonymous", api_key: "API key", claim_token: "Registration token" };
+const apiReference = [
+  "# CORE method reference",
+  "",
+  "Generated from the pinned public CORE contract and the JS method map. Run `npm run generate` after an approved change.",
+  "",
+  "Methods accept the documented `path`, `query`, `headers` and `body` groups. Use `ApiInput<\"module.method\">` and `ApiResult<\"module.method\">` to reference the TypeScript types. The API enforces scopes and data environments. The operation catalog lists the exact parameters, accepted scopes, effects, supported media and errors. [OpenAPI](../contract/openapi.yaml) · [Operation catalog](../contract/operations.json)",
+  "",
+  "| SDK method | HTTP operation | Authentication |",
+  "| --- | --- | --- |",
+  ...orderedGroups.flatMap(([group, entries]) => entries.map(({ member, operation }) =>
+    "| `" + group + "." + member + "` | `" + operation + "` | " + authLabels[operations[operation].authentication] + " |")),
+  "",
+  "Cursor helpers and attachment preparation are documented with runnable call patterns. [Pagination](../README.md#cursor-pagination) · [Downloads](../README.md#export-downloads)",
+  "",
+].join("\n");
 const files = {
-  "operations.ts": banner + astToString(operationsAst),
-  "wire.ts": banner + 'import type { OperationShape, WireShape } from "../wire-schema.js";\n\n' +
+  "src/generated/operations.ts": banner + astToString(operationsAst),
+  "src/generated/wire.ts": banner + 'import type { OperationShape, WireShape } from "../wire-schema.js";\n\n' +
     `export const operations: Readonly<Record<string, OperationShape>> = ${JSON.stringify(operations, null, 2)};\n\n` +
     `export const schemas: Readonly<Record<string, WireShape>> = ${JSON.stringify(wireSchemas, null, 2)};\n`,
-  "api-modules.ts": banner + '// Public names come from contract/js-methods.json.\n' +
+  "src/generated/api-modules.ts": banner + '// Public names come from contract/js-methods.json.\n' +
     'import { bindOperation } from "../core-api.js";\n' +
     'import type { CoreDispatch, CoreMethod } from "../core-api.js";\n\n' +
     `export type ExportMethodName =\n  ${exportMethods.join(" |\n  ")};\n\n` +
     `export interface ApiModules {\n${moduleTypes}\n}\n\n` +
     `export function createApiModules(dispatch: CoreDispatch): ApiModules {\n  return {\n${moduleBindings}\n  };\n}\n`,
+  "MD/API_REFERENCE.md": apiReference,
 };
 for (const [name, contents] of Object.entries(files)) {
-  const path = relative(`../src/generated/${name}`);
+  const path = relative(`../${name}`);
   if (check) assert.equal(readFileSync(path, "utf8"), contents, `Stale ${name}. Run npm run generate.`);
   else writeFileSync(path, contents);
 }

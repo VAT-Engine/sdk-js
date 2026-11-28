@@ -1,10 +1,54 @@
 # Official VAT Engine SDK for TypeScript and JavaScript. Integrate EU VAT calculations, reporting, and compliance workflows into server-side applications.
 
-The SDK is in development. The [implementation plan](MD/IMPLEMENTATION_PLAN.md) records milestone status and release criteria. The [contract directory](contract/README.md) contains the pinned public OpenAPI and development requirements.
+Version `0.1.0-rc.1` is an unpublished Gate A review candidate for server-side direct HTTP use. Hosted strict-context acceptance and public contract reconfirmation are pending. Durable delivery is unavailable. [Implementation plan](https://github.com/VAT-Engine/sdk-js/blob/main/MD/IMPLEMENTATION_PLAN.md) · [Changelog](CHANGELOG.md)
 
-## Package foundation
+## Install the local candidate
+
+From the public SDK checkout, build and create an npm archive. Install that archive in a separate application.
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+npm run build
+npm pack --ignore-scripts
+```
+
+```sh
+npm install --ignore-scripts /path/to/vat-engine-sdk-0.1.0-rc.1.tgz
+```
+
+## Support matrix
+
+| Capability | Candidate support |
+| --- | --- |
+| Runtime | Server-side Node.js 22.13+ on the 22.x line, Node.js 24.x and Node.js 26.x |
+| Module loading | Named ESM imports and synchronous `require()` through the root entry |
+| TypeScript | Bundled declarations verified with TypeScript 5.9.3 in `NodeNext` |
+| API | 55 operations in the pinned public CORE contract |
+| Strict context | Opt-in candidate feature with local evidence. Hosted acceptance pending. |
+
+## Quickstart
+
+Anonymous health checks need no key. For an authenticated read, supply a read-only key from server-side secret storage. A sandbox key selects sandbox data on its issuing deployment. The base URL selects the deployment.
+
+```js
+import { createVatClient } from "@vat-engine/sdk";
+
+const client = createVatClient();
+const health = await client.system.health({ deadlineMs: 5000 });
+
+const apiKey = process.env.VAT_ENGINE_API_KEY;
+if (!apiKey) throw new Error("Assign a server-side VAT Engine read-only key");
+const authenticated = createVatClient({ apiKey });
+const { data, metadata } = await authenticated.transactions.list({ query: { limit: 10 } });
+```
+
+Keep secret keys in a trusted server process. Share the HTTP status and stable SDK error kind when reporting an issue. [Security policy](https://github.com/VAT-Engine/sdk-js/blob/main/SECURITY.md)
+
+## Financial precision
 
 The local package exposes `toInt64(value)`, which returns a `bigint` from a signed 64-bit `bigint` or safe integer `number`. Pass larger inputs as `bigint` literals to retain every digit. Node.js 22.13+, 24.x and 26.x support the same entry point with either `import` or `require()`.
+
+Preserve string amounts and decimal fields as strings when documented. The SDK preserves omitted fields, explicit `null` and `false`. For application JSON that contains a `bigint`, convert it to a decimal string at your application boundary, with a schema that expressly accepts strings. The SDK encodes declared API int64 fields as JSON numbers on the wire.
 
 ## HTTP transport
 
@@ -46,7 +90,7 @@ const client = createVatClient();
 const { data, metadata } = await client.system.health();
 ```
 
-The [method map](contract/js-methods.json) lists all public calls by module and method. Call options use the declared `path`, `query`, `headers` and `body` groups. TypeScript consumers can import `ApiInput<"module.method">` and `ApiResult<"module.method">`. Each result retains HTTP metadata. Use its `kind` to distinguish structured JSON from raw bytes on operations that offer both.
+Call options use the declared `path`, `query`, `headers` and `body` groups. TypeScript consumers can import `ApiInput<"module.method">` and `ApiResult<"module.method">`. Each result retains HTTP metadata. Use its `kind` to distinguish structured JSON from raw bytes on operations that offer both. [Complete CORE method reference](https://github.com/VAT-Engine/sdk-js/blob/main/MD/API_REFERENCE.md)
 
 `information.previewVat` requests an informational preview. `vat.calculateAndPersist` persists a calculation through the API. `supplies.commit` submits committed supply evidence, and the filing methods distinguish preparation, locking and recording a filed period. Supply references are trimmed using backend-compatible whitespace rules and checked against the 160-byte UTF-8 limit. A correction requires an event reference and an original sale UUID.
 
@@ -106,6 +150,10 @@ An integrity mismatch raises `integrity_mismatch`. The SDK returns a sanitized b
 Configure the optional `onDiagnostic(event)` observer to record SDK attempts, preflights, retries, outcomes and circuit transitions. Events contain the operation template and fixed metadata such as attempt count, status or error kind. The observer receives no keys, URLs, context identifiers, header values, cursor values or payloads. The SDK emits diagnostics only when configured. Use `getResponseMetadata()` explicitly when investigating a request and handle those values as potentially sensitive.
 
 The `circuit_transition` event reports `from` and `to` when a call opens a circuit, starts a recovery probe, or closes or reopens the circuit after a probe. A request rejected by an already open circuit produces the usual `circuit_open` failure. Anonymous calls and each credential generation have independent circuits. The operation is the contract template for the call that caused the transition. The event carries no credential or circuit identifier.
+
+## Upgrade
+
+Review the changelog and the pinned contract for each candidate version. Install the new tarball in a clean test project and exercise the integration on your supported Node versions. Keep the previous qualified tarball and consumer lockfile to roll back. Reconcile any `UnknownOutcomeError` against the original invocation before attempting another write. [Changelog](CHANGELOG.md)
 
 ## Build and verify
 

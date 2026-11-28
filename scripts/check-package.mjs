@@ -10,7 +10,7 @@ import { fileURLToPath, URL } from "node:url";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const expected = [
-  "LICENSE", "README.md", "dist/index.d.ts", "dist/index.js", "dist/int64.d.ts", "dist/int64.js", "package.json",
+  "CHANGELOG.md", "LICENSE", "README.md", "dist/index.d.ts", "dist/index.js", "dist/int64.d.ts", "dist/int64.js", "package.json",
   "dist/exact-json.js", "dist/wire-schema.d.ts", "dist/generated/wire.js",
   "dist/http-transport.js", "dist/http-transport.d.ts", "dist/http-request.js", "dist/http-request.d.ts",
   "dist/http-response.js", "dist/http-response.d.ts", "dist/http-error.js", "dist/http-error.d.ts",
@@ -28,7 +28,8 @@ assert.deepEqual(Object.keys(manifest.exports), ["."]);
 
 const temp = mkdtempSync(join(tmpdir(), "vat-engine-pack-"));
 const staging = join(temp, "package");
-const consumer = join(temp, "consumer");
+const jsConsumer = join(temp, "javascript-consumer");
+const tsConsumer = join(temp, "typescript-consumer");
 const capture = (file, args, cwd) => execFileSync(file, args, { cwd, encoding: "utf8" });
 const runNpm = (args, cwd) => capture(process.execPath, [npm, ...args], cwd);
 
@@ -48,13 +49,12 @@ function checkPack(result) {
 
 try {
   mkdirSync(staging);
-  mkdirSync(consumer);
   const cleanBuild = join(temp, "clean-build");
   capture(process.execPath, [tsc, "-p", "tsconfig.json", "--outDir", cleanBuild], root);
   compareBuild(join(root, "dist"), cleanBuild);
 
   checkPack(runNpm(["pack", "--ignore-scripts", "--dry-run", "--json"], root));
-  for (const path of ["package.json", "LICENSE", "README.md", ".npmignore", ".gitignore", "dist", "contract", "MD", "scripts"]) {
+  for (const path of ["package.json", "CHANGELOG.md", "LICENSE", "README.md", ".npmignore", ".gitignore", "dist", "contract", "MD", "scripts"]) {
     cpSync(join(root, path), join(staging, path), { recursive: true });
   }
   for (const canary of [
@@ -71,9 +71,12 @@ try {
   const tarFiles = capture("tar", ["-tzf", tarball], staging).trim().split(/\r?\n/);
   assert.deepEqual(tarFiles.sort(), expected.map((path) => `package/${path}`).sort());
 
-  writeFileSync(join(consumer, "package.json"), '{"name":"sdk-archive-consumer","private":true}\n');
-  runNpm(["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", tarball], consumer);
-  writeFileSync(join(consumer, "esm.mjs"), `
+  for (const consumer of [jsConsumer, tsConsumer]) {
+    mkdirSync(consumer);
+    writeFileSync(join(consumer, "package.json"), '{"name":"sdk-archive-consumer","private":true}\n');
+    runNpm(["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", tarball], consumer);
+  }
+  writeFileSync(join(jsConsumer, "esm.mjs"), `
 import assert from "node:assert/strict";
 import { createHttpTransport, createVatClient, toInt64 } from "@vat-engine/sdk";
 assert.equal(toInt64(9223372036854775807n), 9223372036854775807n);
@@ -123,7 +126,7 @@ assert.equal((await pages.next()).value.data.next_cursor, null);
 assert.equal((await pages.next()).done, true);
 assert.equal(dispatched, 2);
 `);
-  writeFileSync(join(consumer, "cjs.cjs"), `
+  writeFileSync(join(jsConsumer, "cjs.cjs"), `
 const assert = require("node:assert/strict");
 const sdk = require("@vat-engine/sdk");
 assert.equal(sdk.toInt64(42), 42n);
@@ -161,7 +164,7 @@ check().catch((error) => {
   console.error(error);
 });
 `);
-  writeFileSync(join(consumer, "esm.mts"), `
+  writeFileSync(join(tsConsumer, "esm.mts"), `
 import { createHttpTransport, createVatClient, toInt64, type ApiInput, type ApiResult, type ClientDiagnostic, type PaginationOptions,
   type HttpTransportResponse, type Int64Input } from "@vat-engine/sdk";
 const value: Int64Input = 9223372036854775807n;
@@ -188,7 +191,7 @@ for await (const item of client.transactions.iterate(options)) {
   const imprecise: number = item.gross_amount_minor;
 }
 `);
-  writeFileSync(join(consumer, "cjs.cts"), `
+  writeFileSync(join(tsConsumer, "cjs.cts"), `
 import sdk = require("@vat-engine/sdk");
 const value: sdk.Int64Input = 42;
 const bigint: bigint = sdk.toInt64(value);
@@ -208,10 +211,10 @@ async function verifyDownload(client: sdk.VatClient) {
   await sdk.prepareDownload(await client.system.health());
 }
 `);
-  for (const entry of ["esm.mjs", "cjs.cjs"]) capture(process.execPath, [entry], consumer);
+  for (const entry of ["esm.mjs", "cjs.cjs"]) capture(process.execPath, [entry], jsConsumer);
   capture(process.execPath, [
     tsc, "--strict", "--module", "NodeNext", "--target", "ES2022", "--noEmit", "esm.mts", "cjs.cts",
-  ], consumer);
+  ], tsConsumer);
   log(`Reproducible build, ${expected.length} allowlisted package files and ESM/CJS/TypeScript consumers verified on Node ${process.versions.node}`);
 } finally {
   rmSync(temp, { recursive: true, force: true });

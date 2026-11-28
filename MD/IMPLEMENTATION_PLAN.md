@@ -1,6 +1,6 @@
 # VAT Engine SDK-JS — implementation plan
 
-**Status:** JS-00 through JS-05 verified · JS-06 ready for review · 2026-11-28
+**Status:** JS-00 through JS-06 verified · JS-07 candidate ready for review · Gate A acceptance pending · 2026-11-28
 **Repository:** `VAT-Engine/sdk-js` · **Intended package:** `@vat-engine/sdk` (namespace pending)  
 **Requirements:** Approved Shared SDK Standard v1.0, reflected in the [public requirements extract](../contract/REQUIREMENTS.md) and the [pinned public contract](../contract/README.md).
 **Release model:** Independent Gate A for the direct HTTP client and Gate B for optional durable delivery, approved on 2026-11-28. Publication and hosted acceptance have separate evidence and authorization.
@@ -113,17 +113,21 @@ The [CORE interface decision](decisions/0002-core-api-interface.md) defines the 
 - [x] Document typed iteration, export handling, explicit registration and credential claiming. Verify sanitized diagnostics and native read-only Fetch recovery separately from SDK retries.
 **Acceptance:** consumer examples, pagination and raw artifact integrity tests, no browser-side secret usage.
 
-The circuit transition diagnostics follow-up is required for Gate A acceptance. The focused change emits sanitized events from the four state transitions. A controlled HTTP outage and recovery test verified concurrent admission, stale completions, credential rotation, anonymous isolation and observer failures. Clean public archives passed 156 tests, deterministic generation, lint and the 34-file package check on Node 22.13.0, 22.23.5, 24.0.0, 24.22.3, 26.0.0 and 26.13.1. The pinned contract verifier and seven tooling tests passed. Review is pending.
+The circuit transition diagnostics follow-up was accepted at merged revision `aa4936b137d74c250f683f38953792e7e3b601dc`, whose tree matches reviewed head `2273123ce46565f93120efc9f868faa91fbbadd9`. The controlled HTTP test verified all four transitions, concurrent admission, stale completions, credential rotation, anonymous isolation and observer failures. The 156-test matrix, 34-file package checks and merged-main CI passed. The P3 follow-up is closed. [SDK #14](https://github.com/VAT-Engine/sdk-js/pull/14) · [Merged-main CI](https://github.com/VAT-Engine/sdk-js/actions/runs/46172215392)
 
 ### JS-07 — Gate A acceptance and release candidate
 
 **Objective:** Qualify and review a Gate A release candidate.  
 **Dependencies:** JS-01 through JS-06 and applicable authorized hosted evidence.
 
-- [ ] Full unit, contract, integration, build, type, lint, security/dependency and package checks; controlled outages (1–3 minutes and longer) with bounded direct deadline/no retry storm; supported runtime/format tests.
+- [x] Full local unit, contract, integration, build, type, lint, dependency and package checks. Verify real 120 s and 240 s outages, bounded deadlines, concurrent retry safety and recovery on supported formats and runtimes.
 - [ ] Authorized hosted acceptance using isolated QA tenants and pinned public contract; committed supplies require operational QA, not sandbox. Do not disrupt Production or fabricate test evidence. Record exact API/SDK revisions, scope and limitations.
-- [ ] Documentation and OSS readiness: README, API reference, quickstarts, safe examples, precision/error/retry/idempotency guidance, security/contribution policies and changelog. Document queue and strict mode availability accurately. Review public repository/history and npm pack contents for leakage.
-- [ ] Test packed tarball in independent TypeScript and JS projects; prepare release candidate, independent SemVer and consumer feedback acceptance. Approve package identity and registry publishing separately; configure trusted publishing with release-only OIDC and provenance when registry is ready.
+- [x] Prepare the README, API reference, quickstart, safe examples, precision/error/retry/idempotency guidance, security and contribution policies and changelog. Record strict mode and durable delivery availability. Review public history and npm contents.
+- [x] Prepare local SemVer candidate `0.1.0-rc.1` and verify the tarball in independent TypeScript and JavaScript consumer projects.
+- [ ] Complete contract reconfirmation, candidate review and consumer feedback acceptance. Review the package identity and authorize any publishing workflow separately.
+
+The [Gate A evidence](GATE_A_EVIDENCE.md) records the tests, hosted read-only results, reproducible archive and pending prerequisites.
+
 **Acceptance:** all Gate A standard criteria; no material known contract/security/precision defect; full evidence and approval. If Gate B is not ready, label durable delivery unavailable. npm namespace/publishing pending may block publication but not local implementation or package acceptance.
 
 ## 5. Gate B — optional durable delivery
@@ -189,8 +193,8 @@ Each checklist records scope and acceptance. Update this table after each milest
 | JS-03 | Verified | `0fc9a91` / [#10](https://github.com/VAT-Engine/sdk-js/pull/10) | Reviewed PR merged with the same tree as final head `0ecabab`. The seven-job [hosted workflow](https://github.com/VAT-Engine/sdk-js/actions/runs/46153924013) passed. A clean archive of the merged revision passed deterministic generation, 53 tests and the 18-file package check on Node 26.13.1. |
 | JS-04 | Verified | `ed73736` / [#11](https://github.com/VAT-Engine/sdk-js/pull/11) | The merged revision matches the final review tree `0790f5d`. All seven [hosted jobs](https://github.com/VAT-Engine/sdk-js/actions/runs/46156092347) passed. A clean archive of the merged revision passed 77 tests and the 22-file package check. Authenticated hosted strict-mode acceptance remains a release requirement. |
 | JS-05 | Verified | `61d9939` / [#12](https://github.com/VAT-Engine/sdk-js/pull/12) | The merged revision matches the final review tree `09ece7f`. All 55 pinned operations have explicit typed methods. Controlled HTTP exercised 61 documented success media/status combinations and 329 error statuses. A clean archive of the merged revision reproduced generation, passed 140 tests and verified the 29-file ESM/CommonJS/TypeScript package on Node 26.13.1. All seven [merged revision CI jobs](https://github.com/VAT-Engine/sdk-js/actions/runs/46166734986) passed. |
-| JS-06 | Ready for review | `87b40a0` / [#13](https://github.com/VAT-Engine/sdk-js/pull/13) | Clean public archives passed 155 tests, deterministic generation, lint and the 34-file package check with ESM, CommonJS and TypeScript consumers on Node 22.13.0, 22.23.5, 24.0.0, 24.22.3, 26.0.0 and 26.13.1. Controlled HTTP covered the three cursor contracts, key changes, cancellation, exact attachment bytes, both pinned artifact digests, resource limits and read-only HTTP 421 recovery. All seven contract tooling tests passed and npm audit reported zero vulnerabilities. [GitHub checks](https://github.com/VAT-Engine/sdk-js/pull/13/checks) |
-| JS-07 | Planned | — / — | Gate A package and consumer tests, hosted acceptance, reviews and publication authorization pending. |
+| JS-06 | Verified | `78b6ad245e132f147efe2b55acf6bb35b7694575` / [#13](https://github.com/VAT-Engine/sdk-js/pull/13) | The merged tree matches reviewed head `ef4349868234bdc456d0a9aed8997493af1e9091`. The approved six-runtime run passed 155 tests and the 34-file package check. Controlled HTTP verified cursor contracts, key changes, cancellation, exact export bytes, fixture digests and read-only HTTP 421 recovery. All seven contract tooling tests and merged-main [CI](https://github.com/VAT-Engine/sdk-js/actions/runs/46171871071) passed. |
+| JS-07 | Ready for review | `0.1.0-rc.1` | Local acceptance matrix and package checks passed. Hosted write and strict-mode evidence, corrected public contract reconfirmation and candidate review remain pending. [Evidence](GATE_A_EVIDENCE.md) |
 | JS-08 | Planned | — / — | Adapter, packaging and documented durability semantics pending. |
 | JS-09 | Planned | — / — | Persistent adapter and restart/concurrency evidence pending. |
 | JS-10 | Planned | — / — | Worker, dependency and lost-acknowledgement evidence pending. |
