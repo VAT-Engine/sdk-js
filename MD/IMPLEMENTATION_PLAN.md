@@ -1,6 +1,6 @@
 # VAT Engine SDK-JS — implementation plan
 
-**Status:** JS-00 through JS-04 verified · JS-05 ready for review · 2026-11-28
+**Status:** JS-00 through JS-05 verified · JS-06 ready for review · 2026-11-28
 **Repository:** `VAT-Engine/sdk-js` · **Intended package:** `@vat-engine/sdk` (namespace pending)  
 **Requirements:** Approved Shared SDK Standard v1.0, reflected in the [public requirements extract](../contract/REQUIREMENTS.md) and the [pinned public contract](../contract/README.md).
 **Release model:** Independent Gate A for the direct HTTP client and Gate B for optional durable delivery, approved on 2026-11-28. Publication and hosted acceptance have separate evidence and authorization.
@@ -108,9 +108,9 @@ The [CORE interface decision](decisions/0002-core-api-interface.md) defines the 
 **Objective:** Provide pagination, byte-preserving downloads and developer guidance.  
 **Dependencies:** JS-05 module coverage and shared output fixtures.
 
-- [ ] Manual cursors and lazy async iteration preserving filters and context, detecting non-progressing cursors; no silent restart.
-- [ ] JSON/CSV and binary/archive downloads; preserve original attachment bytes regardless of JSON Content-Type; expose headers and safe filenames, verify fixture digest.
-- [ ] JSDoc, discoverable modular API, typed errors, response metadata and optional sanitized observability hooks. Safe explicit agent-auth pending handling if included; no secret logging.
+- [x] Verify manual and lazy pagination for transactions, supplies and customer VAT events. Preserve filters, destination, credential generation and asserted context. Reject cursor cycles and stop on rotation, revocation or cancellation.
+- [x] Verify original CSV, structured JSON and immutable export bytes. Expose response metadata and safe basenames. Check fixture SHA-256 digests, artifact lengths and transport limits.
+- [x] Document typed iteration, export handling, explicit registration and credential claiming. Verify sanitized diagnostics and native read-only Fetch recovery separately from SDK retries.
 **Acceptance:** consumer examples, pagination and raw artifact integrity tests, no browser-side secret usage.
 
 ### JS-07 — Gate A acceptance and release candidate
@@ -186,8 +186,8 @@ Each checklist records scope and acceptance. Update this table after each milest
 | JS-02 | Verified | `827338b` / [#9](https://github.com/VAT-Engine/sdk-js/pull/9) | Reviewed PR merged into main with the same tree as final head `ee64593`. All seven [hosted jobs](https://github.com/VAT-Engine/sdk-js/actions/runs/46148833243) passed. A clean archive of the merged revision reproduced generation, passed 28 tests and verified the seven-file package on Node 26.13.1. |
 | JS-03 | Verified | `0fc9a91` / [#10](https://github.com/VAT-Engine/sdk-js/pull/10) | Reviewed PR merged with the same tree as final head `0ecabab`. The seven-job [hosted workflow](https://github.com/VAT-Engine/sdk-js/actions/runs/46153924013) passed. A clean archive of the merged revision passed deterministic generation, 53 tests and the 18-file package check on Node 26.13.1. |
 | JS-04 | Verified | `ed73736` / [#11](https://github.com/VAT-Engine/sdk-js/pull/11) | The merged revision matches the final review tree `0790f5d`. All seven [hosted jobs](https://github.com/VAT-Engine/sdk-js/actions/runs/46156092347) passed. A clean archive of the merged revision passed 77 tests and the 22-file package check. Authenticated hosted strict-mode acceptance remains a release requirement. |
-| JS-05 | Ready for review | `2458a0a` / [#12](https://github.com/VAT-Engine/sdk-js/pull/12) | All 55 pinned operations have explicit typed methods. Controlled HTTP exercised 61 documented success media/status combinations and 329 error statuses. Clean archives passed 140 Node tests, type checks, generation and the 29-file ESM/CommonJS package check on Node 22.13.0, 22.23.5, 24.0.0, 24.22.3, 26.0.0 and 26.13.1. The contract verifier, seven tooling tests and all seven [hosted CI jobs](https://github.com/VAT-Engine/sdk-js/actions/runs/46158050728) passed. Native Fetch sends one attempt for writes and credential claims that return HTTP 421. PR review remains pending. |
-| JS-06 | Planned | — / — | Cursor, download and developer-experience fixtures pending. |
+| JS-05 | Verified | `61d9939` / [#12](https://github.com/VAT-Engine/sdk-js/pull/12) | The merged revision matches the final review tree `09ece7f`. All 55 pinned operations have explicit typed methods. Controlled HTTP exercised 61 documented success media/status combinations and 329 error statuses. A clean archive of the merged revision reproduced generation, passed 140 tests and verified the 29-file ESM/CommonJS/TypeScript package on Node 26.13.1. All seven [merged revision CI jobs](https://github.com/VAT-Engine/sdk-js/actions/runs/46166734986) passed. |
+| JS-06 | Ready for review | `codex/js-06-pagination-exports` | Clean public archives passed 155 tests, deterministic generation, lint and the 34-file package check with ESM, CommonJS and TypeScript consumers on Node 22.13.0, 22.23.5, 24.0.0, 24.22.3, 26.0.0 and 26.13.1. Controlled HTTP covered the three cursor contracts, key changes, cancellation, exact attachment bytes, both pinned artifact digests, resource limits and read-only HTTP 421 recovery. All seven contract tooling tests passed and npm audit reported zero vulnerabilities. |
 | JS-07 | Planned | — / — | Gate A package and consumer tests, hosted acceptance, reviews and publication authorization pending. |
 | JS-08 | Planned | — / — | Adapter, packaging and documented durability semantics pending. |
 | JS-09 | Planned | — / — | Persistent adapter and restart/concurrency evidence pending. |

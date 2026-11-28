@@ -21,6 +21,13 @@ export type WireShape =
 type Media = Readonly<Record<string, WireShape>>;
 
 export interface OperationShape {
+  readonly pagination?: {
+    readonly parameter: string;
+    readonly response: string;
+    readonly collection: string;
+    readonly end: readonly ("omitted" | "null")[];
+    readonly uuid?: true;
+  };
   readonly authentication: "anonymous" | "api_key" | "claim_token";
   readonly behavior: "read_only" | "mutation" | "credential_read";
   readonly contextAssertion: boolean;
@@ -35,5 +42,6 @@ export interface OperationShape {
   readonly responses: Readonly<Record<string, {
     readonly content: Media;
     readonly headers: Media;
+    readonly attachment?: true;
   }>>;
 }

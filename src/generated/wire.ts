@@ -618,6 +618,14 @@ export const operations: Readonly<Record<string, OperationShape>> = {
       "sandbox"
     ],
     "retryClass": "read_candidate",
+    "pagination": {
+      "end": [
+        "omitted"
+      ],
+      "parameter": "cursor",
+      "response": "next_cursor",
+      "collection": "events"
+    },
     "bodyRequired": false,
     "requiredParameters": [],
     "request": {},
@@ -788,7 +796,8 @@ export const operations: Readonly<Record<string, OperationShape>> = {
           "X-VAT-Environment": {
             "kind": "string"
           }
-        }
+        },
+        "attachment": true
       },
       "400": {
         "content": {
@@ -917,7 +926,8 @@ export const operations: Readonly<Record<string, OperationShape>> = {
           "X-VAT-Environment": {
             "kind": "string"
           }
-        }
+        },
+        "attachment": true
       },
       "400": {
         "content": {
@@ -1422,7 +1432,8 @@ export const operations: Readonly<Record<string, OperationShape>> = {
           "X-VAT-Environment": {
             "kind": "string"
           }
-        }
+        },
+        "attachment": true
       },
       "400": {
         "content": {
@@ -1803,7 +1814,8 @@ export const operations: Readonly<Record<string, OperationShape>> = {
           "X-VAT-Environment": {
             "kind": "string"
           }
-        }
+        },
+        "attachment": true
       },
       "400": {
         "content": {
@@ -2372,7 +2384,8 @@ export const operations: Readonly<Record<string, OperationShape>> = {
           "X-VAT-Environment": {
             "kind": "string"
           }
-        }
+        },
+        "attachment": true
       },
       "400": {
         "content": {
@@ -2717,6 +2730,15 @@ export const operations: Readonly<Record<string, OperationShape>> = {
       "operational"
     ],
     "retryClass": "read_candidate",
+    "pagination": {
+      "end": [
+        "null"
+      ],
+      "parameter": "cursor",
+      "response": "next_cursor",
+      "collection": "items",
+      "uuid": true
+    },
     "bodyRequired": false,
     "requiredParameters": [],
     "request": {},
@@ -3275,6 +3297,15 @@ export const operations: Readonly<Record<string, OperationShape>> = {
       "sandbox"
     ],
     "retryClass": "read_candidate",
+    "pagination": {
+      "end": [
+        "omitted",
+        "null"
+      ],
+      "parameter": "cursor",
+      "response": "next_cursor",
+      "collection": "transactions"
+    },
     "bodyRequired": false,
     "requiredParameters": [],
     "request": {},
@@ -3627,7 +3658,8 @@ export const operations: Readonly<Record<string, OperationShape>> = {
           "X-VAT-Environment": {
             "kind": "string"
           }
-        }
+        },
+        "attachment": true
       },
       "400": {
         "content": {

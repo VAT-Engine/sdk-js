@@ -15,7 +15,7 @@ const transport = createHttpTransport();
 const health = await transport.request("GET /health");
 ```
 
-The transport accepts exact method and path templates from the pinned CORE contract. It defaults to `https://api.vat-engine.app` and accepts an explicitly configured HTTPS deployment, including a base path. For local HTTP tests, pass `allowInsecureLoopback: true` and use `127.0.0.1` or `[::1]`. Use server-side configuration for `apiKey`. It is attached only to operations that declare API-key authentication. The transport makes one Fetch invocation per request and blocks HTTP redirects.
+The transport accepts exact method and path templates from the pinned CORE contract. It defaults to `https://api.vat-engine.app` and accepts an explicitly configured HTTPS deployment, including a base path. For local HTTP tests, pass `allowInsecureLoopback: true` and use `127.0.0.1` or `[::1]`. Use server-side configuration for `apiKey`. It is attached only to operations that declare API-key authentication. The low-level transport invokes Fetch once per SDK call and blocks HTTP redirects.
 
 `timeoutMs` covers the Fetch invocation through the response body. `deadlineMs` covers the whole call, including request preparation. Both default to 30 seconds, and a request may pass an `AbortSignal`. The response is buffered up to `maxResponseBytes`, which defaults to 16 MiB after HTTP decompression. Binary and CSV artifacts return a `Uint8Array` in the `bytes` result. Treat server-provided filenames as data and choose the local destination yourself.
 
@@ -52,7 +52,58 @@ The [method map](contract/js-methods.json) lists all public calls by module and 
 
 Call `auth.startAgentRegistration` and `auth.claimAgentApiKey` explicitly. Treat registration tokens and claimed keys as sensitive data. Claiming a key leaves credential rotation under caller control.
 
-Native requests for mutations and credential claims use a one-shot body for each permitted attempt, including writes with an empty body. This prevents Fetch's HTTP 421 connection recovery from repeating them outside the SDK retry policy. Injected Fetch adapters are trusted to preserve the same dispatch semantics.
+Each high-level SDK attempt invokes Fetch once. During read-only operations, native Fetch can recover from a misdirected request (HTTP 421) by dispatching the same captured request on a new connection. This can happen with `retry: false`. The SDK attempt count excludes connection recovery and strict context preflights. Native mutations and credential claims use a one-shot body for each permitted attempt, including writes with an empty body, to prevent that recovery from replaying them. Injected Fetch adapters are trusted to preserve these dispatch semantics. [Fetch connection recovery](https://fetch.spec.whatwg.org/#http-network-or-cache-fetch)
+
+## Cursor pagination
+
+```js
+const client = createVatClient({ apiKey: process.env.VAT_ENGINE_API_KEY });
+const controller = new AbortController();
+
+for await (const transaction of client.transactions.iterate({
+  query: { country: "DE", limit: 100 },
+  signal: controller.signal,
+})) {
+  await processTransaction(transaction);
+}
+```
+
+Use `transactions.pages`, `supplies.pages` or `customerVat.eventPages` for typed pages with response metadata. Use `transactions.iterate`, `supplies.iterate` or `customerVat.iterateEvents` for individual records. The direct list methods still accept manual cursors. To resume explicitly, pass a valid `query.cursor` from the same account and filters. Cursors are server-issued and some become invalid when the issuing API process changes.
+
+An iterator captures the initial filters, destination and credential generation at creation and starts its network work on demand. In ordinary mode it reads the starting context from the API and includes that assertion on every page. Strict mode uses the trusted binding and verifies it before each page. Key rotation or revocation stops the iterator with `pagination_context_changed`, including while a page is in flight or records are buffered. Start a fresh scan explicitly after a credential change.
+
+For transactions, an omitted or null `next_cursor` ends the scan. Supplies require null and customer VAT events require omission. Empty pages with a valid continuation still advance. An invalid or repeated cursor raises `invalid_cursor`. `maxPages` bounds cursor history and defaults to 10,000. Continuing past the limit raises `pagination_limit`. `deadlineMs` applies to each context or page request. Pass a signal such as `AbortSignal.timeout(60_000)` to bound the entire scan. Breaking early closes the iterator without fetching another page.
+
+## Export downloads
+
+```js
+import { prepareDownload } from "@vat-engine/sdk";
+
+const csv = await client.transactions.export({
+  query: { from: "2026-01-01", to: "2026-01-31" },
+});
+const { bytes, filename, sha256Hex } = await prepareDownload(csv);
+// Send or store the bytes in an application-controlled destination.
+```
+
+Pass the original SDK response to `prepareDownload`. It returns the exact artifact bytes even for structured JSON exports with typed `data`. The helper returns a SHA-256 digest and byte size for every download. To verify an immutable locked artifact, use the digest and size from the matching export record.
+
+```js
+const exportID = Number(record.id);
+if (!Number.isSafeInteger(exportID) || exportID < 1) throw new RangeError("Unsupported export ID");
+
+const response = await client.reports.downloadLockedUnionOssExport({ path: { exportID } });
+const artifact = await prepareDownload(response, {
+  expectedSha256Hex: record.sha256_hex,
+  expectedByteLength: record.byte_size,
+});
+```
+
+An integrity mismatch raises `integrity_mismatch`. The SDK returns a sanitized basename suggestion and falls back to a media-appropriate name for unsafe input. Choose the output directory and collision policy in the application. The helper performs no file writes. It works with the HTTP body limit and holds a bounded byte snapshot in memory. [Content-Disposition filename guidance](https://www.rfc-editor.org/rfc/rfc6266#section-4.3)
+
+## Diagnostics
+
+Configure the optional `onDiagnostic(event)` observer to record SDK attempts, preflights, retries and outcomes. Events contain the operation template and fixed metadata such as attempt count, status or error kind. The observer receives no keys, URLs, header values, cursor values or payloads. Use `getResponseMetadata()` explicitly when investigating a request and handle those values as potentially sensitive.
 
 ## Build and verify
 

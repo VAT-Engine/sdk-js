@@ -46,7 +46,12 @@
     "dist/generated/api-modules.js",
     "dist/generated/api-modules.d.ts",
     "dist/generated/operations.d.ts",
-    "dist/supply-references.js"
+    "dist/supply-references.js",
+    "dist/digest.js",
+    "dist/downloads.js",
+    "dist/downloads.d.ts",
+    "dist/pagination.js",
+    "dist/pagination.d.ts"
   ],
   "scripts": {
     "generate": "node scripts/generate-contract.mjs",
