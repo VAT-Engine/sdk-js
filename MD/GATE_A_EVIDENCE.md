@@ -2,6 +2,8 @@
 
 The owner accepted the independent candidate implementation review on 2026-11-28 for SDK `5bbcb82cbcc6eae1eade48e81d4bded4ff563ecf`. No new P0, P1 or P2 findings were reported. All 11 GitHub checks passed. CodeQL reported no new alerts and the completed scoped runtime scan reported no findings. That review covered `0.1.0-rc.1`. Gate A acceptance is pending. [Candidate review](https://github.com/VAT-Engine/sdk-js/pull/15) · [Checks at the reviewed commit](https://github.com/VAT-Engine/sdk-js/pull/15/checks?head_sha=5bbcb82cbcc6eae1eade48e81d4bded4ff563ecf) · [Merged runtime baseline](https://github.com/VAT-Engine/sdk-js/commit/aa4936b137d74c250f683f38953792e7e3b601dc)
 
+## Historical 0.1.0-rc.1 qualification
+
 | Area | Evidence |
 | --- | --- |
 | API and compatibility | Deterministic generation verifies 55 method/path identities and all 273 numeric declarations. The offline contract verifier resolved 959 local references and checked 22 synthetic cases, 33 exchanges and 14 supply-reference cases. All seven Python tooling tests passed. The JS contract tests match each public method to its request and documented success/error media and status. [Contract bundle](../contract/README.md) · [Operation reference](API_REFERENCE.md) |
@@ -27,26 +29,30 @@ npm pack --ignore-scripts
 sha256sum vat-engine-sdk-0.1.0-rc.1.tgz
 ```
 
-## Published contract
+### Original public contract
 
-The production public OpenAPI served on 2026-11-28 matched the current pin `5158c7c19479d3e6db0e5617b249c7520177778dbabed8a8975c17319275f065`. The merged upstream filing-error artifact has SHA-256 `968ad8804d7ef5a1192548015b31c90a3fc14b6a08c677708f51fc7ef52ecc95` and differs from the served artifact. The build commits exposed by DEVELOP and production health both reference the earlier filing handler. Contract, generated model and fixture synchronization requires verified public deployment and a separate review. [Public OpenAPI](https://vat-engine.app/openapi.yaml) · [Pinned manifest](../contract/manifest.json)
+Before the filing-error release, the production public OpenAPI matched the `rc.1` pin `5158c7c19479d3e6db0e5617b249c7520177778dbabed8a8975c17319275f065`. The original hosted read-only and disposable PostgreSQL evidence used the earlier filing handler.
 
-## Hosted evidence and release prerequisites
+### Original hosted evidence
 
 The private qualification manifest with SHA-256 `8da896e93ad7056e330544c9bea7811817abaabf68c13ba227477902b559406a` binds the 2026-11-28 DEVELOP read-only and disposable PostgreSQL runs to the exact backend revisions, SDK tarball, public contract digest, invocations and retained results. Its SDK anchors are reviewed head `5bbcb82cbcc6eae1eade48e81d4bded4ff563ecf` and qualification head `1def9edcd983adc405de330334b6557b619307b8`. The DEVELOP health samples establish the read-only run's build identity. The local database run has its own source revision. [Candidate #15](https://github.com/VAT-Engine/sdk-js/pull/15) · [Qualification #16](https://github.com/VAT-Engine/sdk-js/pull/16)
 
 Develop passed 11 paced read-only SDK checks from the installed reviewed tarball using authorized test credentials. The build commit matched in health probes before and after the run. These checks covered anonymous health, authenticated context with no-store and environment metadata, sandbox read-only/calculation/full scopes, and operational full-scope discovery. Supply list and detail returned `403 operational_key_required` with the allowed sandbox scope and `403 insufficient_scope` with calculate-only. The server returned `400 invalid_expected_context` for a malformed assertion and `403 auth_context_mismatch` for a mismatched assertion before scope enforcement. Anonymous production health passed.
 
-The local SDK loopback checks verified zero business dispatches after failed preflight, credential rotation, a distinct authenticated account and data environment, and a server assertion rejection after local preflight. Independently, the backend sandbox harness passed against disposable PostgreSQL 18.7 over loopback. A rotated same-context key created a source as a positive control. Rejected mutations using a second operational account and an alternate sandbox context left all 17 compared business-state and job ledgers identical, including economic reprocessing jobs. These local checks support the hosted plan. The hosted run still needs authorized positive calculation, supply and economic-job observations.
+The local SDK loopback checks verified zero business dispatches after failed preflight, credential rotation, a distinct authenticated account and data environment, and a server assertion rejection after local preflight. Independently, the backend sandbox harness passed against disposable PostgreSQL 18.7 over loopback. A rotated same-context key created a source as a positive control. Rejected mutations using a second operational account and an alternate sandbox context left all 17 compared business-state and job ledgers identical, including economic reprocessing jobs.
 
-Hosted strict-context acceptance remains pending. It requires independently enrolled bindings for two isolated operational QA accounts and the sandbox context, a same-context rotation credential, a classification-resolve test key, and an authorized hosted run with dispatch counts and before/after records and economic-processing-job evidence. It must verify zero outgoing writes after failed SDK preflight and zero persisted effects after server-assertion rejection. Committed supply acceptance requires a qualified operational QA account. The hosted execution for this candidate used GET requests only.
+Subsequent DEVELOP qualification verified strict preflight, account and environment isolation, credential rotation, and positive calculation and supply replay. An initial PostgreSQL snapshot difference remains recorded. A separate repeat of the server rejection matrix matched all 33 observed ledger digests both immediately and after asynchronous observation. The owner accepted that evidence for the tested revisions and scenarios.
 
 The hosted acceptance receipt references the qualification manifest. It requires the exact SDK, API and contract identities, authorized scopes and rotation controls, SDK dispatch counters, backend before/after effects and successful business and job controls.
 
-## Public contract reconfirmation for 0.1.0-rc.2
+## Current 0.1.0-rc.2 qualification
 
 On 2026-11-28 the canonical CORE artifact returned HTTP 200 with SHA-256 `968ad8804d7ef5a1192548015b31c90a3fc14b6a08c677708f51fc7ef52ecc95`. The comparison found two updated filing operations and one added response component. The operation set, existing schemas, replay policy and numeric mappings are unchanged. Both fixtures now assert HTTP 403, `sandbox_filing_unavailable` and the required detail. [Canonical OpenAPI](https://vat-engine.app/openapi.yaml) · [Verified manifest](../contract/manifest.json)
 
 Two offline bundle assemblies matched byte for byte. The offline verifier covered 55 operations, 964 local references, 22 cases, 33 exchanges and 14 supply reference cases. All seven tooling tests and 160 SDK tests passed on Node 26.13.1. Lint, type checks, deterministic generation, the 35-file package check and packed ESM, CommonJS and TypeScript consumers passed.
 
-Final hosted qualification and independent application acceptance against the final archive remain pending. Registry namespace ownership and first publication approval are separate. The public package metadata lookup returned 404 and does not establish namespace ownership. A future release requires separate approval and a release-only trusted publisher. [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
+The reviewed head `092ba55119784df6783c32dedea1240e745ffc59` and merged main `86e2a70de709000c1789622d38c7311f3418221f` share tree `f45944d4a72aaa2bee4e47beb2b6b5a81f5c7903`. The merged Verify and CodeQL workflows passed. A clean build from merged main reproduced the accepted `vat-engine-sdk-0.1.0-rc.2.tgz` byte for byte with SHA-256 `8ce961ee0b7c184510b80199ca2908c96ac334eb648bb5a633d8bf5b7dce2ca1`. [SDK #18](https://github.com/VAT-Engine/sdk-js/pull/18) · [Merged Verify workflow](https://github.com/VAT-Engine/sdk-js/actions/runs/46198865388) · [Merged CodeQL workflow](https://github.com/VAT-Engine/sdk-js/actions/runs/46198865742)
+
+The packed `rc.2` candidate blocked both sandbox filing requests in strict preflight. Separate direct calls on DEVELOP returned the required 403 code and detail. All 33 full ledger digests matched immediately. The delayed observation showed three `checked_at` refreshes on existing Customer VAT rows. Scoped row hashes verified that all other fields and row identities matched. The retained raw snapshots include those timestamps. The prior idle control observed the same type of refresh without SDK traffic. Filing and economic-processing ledgers matched throughout.
+
+Gate A remains pending a positive hosted economic-processing job and job-item control, independent application acceptance for the exact `rc.2` archive, and final approval. Registry namespace ownership and first publication approval remain separate. A future release requires a release-only trusted publisher. [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
