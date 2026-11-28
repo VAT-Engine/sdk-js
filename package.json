@@ -1,6 +1,6 @@
 {
   "name": "@vat-engine/sdk",
-  "version": "0.0.0",
+  "version": "0.1.0-rc.1",
   "private": true,
   "description": "Server-side TypeScript and JavaScript SDK for VAT Engine",
   "license": "MIT",
@@ -21,6 +21,7 @@
     }
   },
   "files": [
+    "CHANGELOG.md",
     "dist/index.js",
     "dist/index.d.ts",
     "dist/int64.js",
