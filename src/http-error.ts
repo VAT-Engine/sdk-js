@@ -34,6 +34,10 @@ const messages = {
   context_environment: "VAT Engine operation is unavailable in the verified credential environment",
   circuit_open: "VAT Engine circuit is open for this credential and deployment",
   unknown_outcome: "VAT Engine may have processed this request. Reconcile the original request before resubmitting",
+  pagination_context_changed: "The credential changed while this VAT Engine iterator was active",
+  invalid_cursor: "VAT Engine pagination returned an invalid or repeated cursor",
+  pagination_limit: "The VAT Engine iterator reached its page limit",
+  integrity_mismatch: "VAT Engine export bytes did not match the expected digest or size",
 } as const;
 
 export type HttpErrorKind = keyof typeof messages;

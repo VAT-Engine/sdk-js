@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import { URL } from "node:url";
 import { parse } from "yaml";
-import { createHttpTransport, createVatClient, UnknownOutcomeError, VatTransportError } from "../dist/index.js";
+import { createHttpTransport, createVatClient, prepareDownload, UnknownOutcomeError, VatTransportError } from "../dist/index.js";
 import { decodeRequestJson } from "../dist/exact-json.js";
 
 const root = new URL("../contract/", import.meta.url);
@@ -150,8 +150,9 @@ test("all pinned CORE methods dispatch exact request shapes, success media and d
     members.push(method);
     groups.set(module, members);
   }
+  const helpers = { customerVat: ["eventPages", "iterateEvents"], supplies: ["pages", "iterate"], transactions: ["pages", "iterate"] };
   for (const [module, members] of groups) {
-    assert.deepEqual(Object.keys(client[module]).sort(), members.sort());
+    assert.deepEqual(Object.keys(client[module]).sort(), [...members, ...(helpers[module] ?? [])].sort());
   }
 
   for (const [operation, name] of Object.entries(methods)) {
@@ -177,6 +178,11 @@ test("all pinned CORE methods dispatch exact request shapes, success media and d
             assert.equal(result.metadata.status, Number(status));
             assert.equal(result.metadata.requestId, "fixture-correlation");
             expectWire(operation, entry, options, calls.at(-1));
+            const documented = resolve(description.responses[status]);
+            if (Object.keys(documented.headers ?? {}).some((header) => header.toLowerCase() === "content-disposition")) {
+              const download = await prepareDownload(result);
+              assert.deepEqual(Buffer.from(download.bytes), Buffer.from(next.body));
+            }
           }
         } else {
           const documentedJson = Object.hasOwn(response.media, json);

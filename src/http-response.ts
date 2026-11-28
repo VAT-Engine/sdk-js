@@ -1,3 +1,4 @@
+import { retainExport } from "./downloads.js";
 import { decodeResponseJson } from "./exact-json.js";
 import { statusKind, VatTransportError } from "./http-error.js";
 import type { HttpResponseMetadata, ServerErrorFields } from "./http-error.js";
@@ -160,11 +161,17 @@ export async function readResponse(response: Response, contract: OperationShape,
     throw new VatTransportError("malformed_response", metadata);
   }
   const bytes = await readBody(response, limit, signal, metadata);
-  if (documented.content[media]?.kind === "bytes") return { kind: "bytes", data: bytes, metadata };
+  if (documented.content[media]?.kind === "bytes") {
+    const response = { kind: "bytes", data: bytes, metadata } as const;
+    if (documented.attachment) retainExport(response, bytes.slice(), metadata);
+    return response;
+  }
   try {
     const data = decodeResponseJson(operation, response.status, media, utf8.decode(bytes));
     if (data === null) throw new TypeError();
-    return { kind: "json", data, metadata };
+    const result = { kind: "json", data, metadata } as const;
+    if (documented.attachment) retainExport(result, bytes, metadata);
+    return result;
   } catch {
     throw new VatTransportError("malformed_response", metadata);
   }

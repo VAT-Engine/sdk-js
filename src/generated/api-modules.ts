@@ -3,6 +3,14 @@
 import { bindOperation } from "../core-api.js";
 import type { CoreDispatch, CoreMethod } from "../core-api.js";
 
+export type ExportMethodName =
+  "customerVat.getIossPreview" |
+  "customerVat.getOssPreview" |
+  "reports.downloadLockedUnionOssExport" |
+  "reports.exportUnionOssCountryVatBreakdown" |
+  "reports.exportUnionOssQuarterlySummary" |
+  "transactions.export";
+
 export interface ApiModules {
   readonly auth: {
     /** Retrieve a sandbox agent key after approval */

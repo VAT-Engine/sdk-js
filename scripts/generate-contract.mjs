@@ -159,8 +159,21 @@ const operations = Object.fromEntries(Object.keys(catalog).sort().map((identity)
       assert.equal(wire.kind === "bytes" ? "bytes" : "json", catalog[identity].responses[status].media[media]);
     }
     const headers = mapValues(response.headers, (header) => shape(dereference(header).schema));
-    return { content, headers };
+    const attachment = /^2\d{2}$/u.test(status) && Object.keys(headers).some((name) => name.toLowerCase() === "content-disposition");
+    return { content, headers, ...(attachment ? { attachment: true } : {}) };
   });
+  let pagination;
+  if (entry.pagination) {
+    const response = dereference(operation.responses["200"]);
+    const payload = dereference(response.content["application/json"].schema);
+    const arrays = Object.keys(payload.properties).filter((key) => dereference(payload.properties[key]).type === "array");
+    assert.equal(arrays.length, 1, `Expected one pagination collection for ${identity}`);
+    assert.equal(entry.authentication, "api_key");
+    assert(entry.contextAssertion);
+    const cursor = dereference(entry.request.parameters[`query:${entry.pagination.parameter}`].schema);
+    assert.equal(cursor.type, "string");
+    pagination = { ...entry.pagination, collection: arrays[0], ...(cursor.format === "uuid" ? { uuid: true } : {}) };
+  }
   return [identity, {
     authentication: entry.authentication,
     behavior: entry.behavior,
@@ -168,6 +181,7 @@ const operations = Object.fromEntries(Object.keys(catalog).sort().map((identity)
     scopes: entry.scopes,
     environments: entry.environments,
     retryClass: entry.retryClass,
+    ...(pagination ? { pagination } : {}),
     bodyRequired: entry.request.bodyRequired,
     requiredParameters,
     request: mediaShapes(body.content),
@@ -246,6 +260,10 @@ const moduleBindings = orderedGroups.map(([group, entries]) => [
     `      ${member}: bindOperation<${params}>(dispatch, ${JSON.stringify(operation)}),`),
   "    }),",
 ].join("\n")).join("\n");
+const exportMethods = generatedOperations
+  .filter((operation) => Object.values(operations[operation].responses).some((response) => response.attachment))
+  .map((operation) => JSON.stringify(mapping.methods[operation])).sort();
+assert(exportMethods.length > 0);
 const files = {
   "operations.ts": banner + astToString(operationsAst),
   "wire.ts": banner + 'import type { OperationShape, WireShape } from "../wire-schema.js";\n\n' +
@@ -254,6 +272,7 @@ const files = {
   "api-modules.ts": banner + '// Public names come from contract/js-methods.json.\n' +
     'import { bindOperation } from "../core-api.js";\n' +
     'import type { CoreDispatch, CoreMethod } from "../core-api.js";\n\n' +
+    `export type ExportMethodName =\n  ${exportMethods.join(" |\n  ")};\n\n` +
     `export interface ApiModules {\n${moduleTypes}\n}\n\n` +
     `export function createApiModules(dispatch: CoreDispatch): ApiModules {\n  return {\n${moduleBindings}\n  };\n}\n`,
 };

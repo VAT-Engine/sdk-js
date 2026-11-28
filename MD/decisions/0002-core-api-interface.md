@@ -1,6 +1,6 @@
 # JS-05 public CORE modules
 
-**Status:** Finalized for implementation review · 2026-11-28
+**Status:** Accepted in merged SDK PR #12 · 2026-11-28
 
 The public client returned by `createVatClient` groups named methods by domain. The [final JS method map](../../contract/js-methods.json) is the source of names and binds each method to one approved HTTP method and path. Use verbs that describe the observable action. List and get methods distinguish collections from single resources. `information.previewVat` is informational, `vat.calculateAndPersist` creates the API calculation record, and `supplies.commit` submits operational evidence. Filing readiness, locking and recording a filed period have separate methods. The filing method records status and grants no submission authority.
 

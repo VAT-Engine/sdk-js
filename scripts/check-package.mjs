@@ -17,6 +17,7 @@ const expected = [
   "dist/vat-client.js", "dist/vat-client.d.ts", "dist/resilience.js", "dist/resilience.d.ts",
   "dist/core-api.js", "dist/core-api.d.ts", "dist/api-types.d.ts", "dist/generated/api-modules.js",
   "dist/generated/api-modules.d.ts", "dist/generated/operations.d.ts", "dist/supply-references.js",
+  "dist/digest.js", "dist/downloads.js", "dist/downloads.d.ts", "dist/pagination.js", "dist/pagination.d.ts",
 ].sort();
 const tsc = join(root, "node_modules/typescript/bin/tsc");
 const npm = process.env.npm_execpath;
@@ -100,6 +101,27 @@ const resilient = createVatClient({
   },
 });
 assert.equal((await resilient.auth.getContext()).data.context_id, contextId);
+let dispatched = 0;
+const paged = createVatClient({
+  apiKey: "fixture-only-key",
+  fetch: async (url, init) => {
+    dispatched++;
+    assert.equal(init.headers.get("X-API-Key"), "fixture-only-key");
+    if (url.endsWith("/v1/auth/context")) {
+      return new Response(JSON.stringify({ context_id: contextId, environment: "sandbox", scopes: ["full"] }), {
+        headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "X-VAT-Environment": "sandbox" },
+      });
+    }
+    assert.equal(url, "https://api.vat-engine.app/v1/transactions?limit=1");
+    assert.equal(init.headers.get("X-VAT-Expected-Context"), contextId);
+    return new Response('{"transactions":[],"next_cursor":null}', { headers: { "Content-Type": "application/json" } });
+  },
+});
+const pages = paged.transactions.pages({ query: { limit: 1 } });
+assert.equal(dispatched, 0);
+assert.equal((await pages.next()).value.data.next_cursor, null);
+assert.equal((await pages.next()).done, true);
+assert.equal(dispatched, 2);
 `);
   writeFileSync(join(consumer, "cjs.cjs"), `
 const assert = require("node:assert/strict");
@@ -112,6 +134,7 @@ async function check() {
   assert.equal(sdk.createHttpTransport, esm.createHttpTransport);
   assert.equal(sdk.createVatClient, esm.createVatClient);
   assert.equal(sdk.UnknownOutcomeError, esm.UnknownOutcomeError);
+  assert.equal(sdk.prepareDownload, esm.prepareDownload);
   const health = await sdk.createVatClient({
     fetch: async () => new Response('{"status":"ok"}', { headers: { "Content-Type": "application/json" } }),
   }).system.health();
@@ -120,6 +143,18 @@ async function check() {
   await assert.rejects(client.request("GET /health"), {
     name: "VatTransportError", kind: "server", status: 503,
   });
+  const csv = await sdk.createVatClient({
+    apiKey: "fixture-only-key",
+    fetch: async () => new Response("abc", {
+      headers: { "Content-Type": "text/csv", "Content-Disposition": "attachment; filename=report.csv" },
+    }),
+  }).transactions.export({ query: { from: "2026-01-01", to: "2026-01-31" } });
+  const file = await sdk.prepareDownload(csv, {
+    expectedByteLength: 3, expectedSha256Hex: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+  });
+  assert.equal(file.filename, "report.csv");
+  assert.deepEqual([...file.bytes], [97, 98, 99]);
+  assert.throws(() => require("@vat-engine/sdk/dist/downloads.js"), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
 }
 check().catch((error) => {
   process.exitCode = 1;
@@ -127,7 +162,7 @@ check().catch((error) => {
 });
 `);
   writeFileSync(join(consumer, "esm.mts"), `
-import { createHttpTransport, createVatClient, toInt64, type ApiInput, type ApiResult,
+import { createHttpTransport, createVatClient, toInt64, type ApiInput, type ApiResult, type PaginationOptions,
   type HttpTransportResponse, type Int64Input } from "@vat-engine/sdk";
 const value: Int64Input = 9223372036854775807n;
 const bigint: bigint = toInt64(value);
@@ -136,6 +171,17 @@ const input: ApiInput<"vat.calculateAndPersist"> = {
   body: { country: "DE", currency: "EUR", tax_class_id: "standard", gross_amount_minor: 99n, price_includes_vat: false },
 };
 const result: Promise<ApiResult<"vat.calculateAndPersist">> = createVatClient().vat.calculateAndPersist(input);
+const options: PaginationOptions<"transactions.list"> = { query: { country: "DE", limit: 10 }, maxPages: 50 };
+const client = createVatClient();
+for await (const page of client.transactions.pages(options)) {
+  const cursor: string | null | undefined = page.data.next_cursor;
+  const status: 200 = page.metadata.status;
+}
+for await (const item of client.transactions.iterate(options)) {
+  const gross: bigint = item.gross_amount_minor;
+  // @ts-expect-error Contract amounts on transaction items are exact bigint values.
+  const imprecise: number = item.gross_amount_minor;
+}
 `);
   writeFileSync(join(consumer, "cjs.cts"), `
 import sdk = require("@vat-engine/sdk");
@@ -147,6 +193,15 @@ const context: Promise<sdk.AuthContext> = sdk.createVatClient({ retry: false }).
 const download: Promise<sdk.ApiResult<"transactions.export">> = sdk.createVatClient().transactions.export({
   query: { from: "2026-01-01", to: "2026-01-31" },
 });
+async function verifyDownload(client: sdk.VatClient) {
+  const prepared: sdk.PreparedDownload = await sdk.prepareDownload(await download);
+  const bytes: Uint8Array = prepared.bytes;
+  const supplies: AsyncIterable<sdk.ApiResult<"supplies.list">> = client.supplies.pages();
+  const events: AsyncIterable<sdk.ApiResult<"customerVat.listEvents">["data"]["events"][number]> =
+    client.customerVat.iterateEvents();
+  // @ts-expect-error Health is outside the documented download operations.
+  await sdk.prepareDownload(await client.system.health());
+}
 `);
   for (const entry of ["esm.mjs", "cjs.cjs"]) capture(process.execPath, [entry], consumer);
   capture(process.execPath, [
