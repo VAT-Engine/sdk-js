@@ -55,4 +55,16 @@ The reviewed head `092ba55119784df6783c32dedea1240e745ffc59` and merged main `86
 
 The packed `rc.2` candidate blocked both sandbox filing requests in strict preflight. Separate direct calls on DEVELOP returned the required 403 code and detail. All 33 full ledger digests matched immediately. The delayed observation showed three `checked_at` refreshes on existing Customer VAT rows. Scoped row hashes verified that all other fields and row identities matched. The retained raw snapshots include those timestamps. The prior idle control observed the same type of refresh without SDK traffic. Filing and economic-processing ledgers matched throughout.
 
-Gate A remains pending a positive hosted economic-processing job and job-item control, independent application acceptance for the exact `rc.2` archive, and final approval. Registry namespace ownership and first publication approval remain separate. A future release requires a release-only trusted publisher. [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
+### Approved JS-07 hosted acceptance scope
+
+The owner approved a CORE-only hosted positive control for Gate A on 2026-11-29. The pinned CORE API supports persisted calculation and committed supply with ordinary Customer VAT processing. The governed economic job and job-item creation requires an authorized internal review of an eligible connector order, outside the public CORE contract. External commerce integration work is outside the current scope of Gate A and Gate B. Governed job creation remains untested on hosted DEVELOP.
+
+The accepted positive evidence records one persisted calculation after replay, one committed supply after an identical duplicate replay, and its linked result and history. The separate rejection evidence continues to require zero outgoing mutations after failed strict preflight and zero persisted business, economic job or job-item effects after backend rejection. The scoped before and after observations, delayed checks and timestamp reconciliation remain part of qualification.
+
+### Independent application review of RC.2
+
+A separate reviewer installed the exact `rc.2` tarball in a clean standalone project with lifecycle scripts disabled. ESM, CommonJS and strict NodeNext types passed. Eight consumer loopback cases passed on each of Node 22.22.0, 24.19.0 and 26.13.1. The hosted sandbox read-only workflow verified the independently bound context and successfully listed transactions on DEVELOP.
+
+The review found a contract limitation for locked Union OSS exports. The record declares its identifier as `int64`, while the download path parameter is an integer without an `int64` format. The SDK accepts safe integer inputs for that path. The README example checks that conversion is safe. Values above the JavaScript safe integer range cannot be downloaded through this method on RC.2. The reviewed archive remains the owner acceptance candidate. [Download example](../README.md#export-downloads) · [Pinned OpenAPI](../contract/openapi.yaml)
+
+Gate A remains pending the owner's application acceptance for the exact `rc.2` archive and final approval. Registry namespace ownership and first publication approval remain separate. A future release requires a release-only trusted publisher. [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
