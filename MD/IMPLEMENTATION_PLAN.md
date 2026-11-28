@@ -128,7 +128,7 @@ The circuit transition diagnostics follow-up was accepted at merged revision `aa
 - [x] Prepare local SemVer candidate `0.1.0-rc.1` and verify the tarball in independent TypeScript and JavaScript consumer projects.
 - [ ] Complete contract reconfirmation and independent application consumer acceptance. Review the package identity and authorize any publishing workflow separately.
 
-The [Gate A evidence](GATE_A_EVIDENCE.md) records the tests, hosted read-only results, reproducible archive and pending prerequisites.
+The Gate A evidence records the tests, hosted read-only results, reproducible archive and pending prerequisites. The qualification manifest digest identifies the retained private revision and run evidence. [Gate A evidence](GATE_A_EVIDENCE.md)
 
 **Acceptance:** all Gate A standard criteria; no material known contract/security/precision defect; full evidence and approval. If Gate B is not ready, label durable delivery unavailable. npm namespace/publishing pending may block publication but not local implementation or package acceptance.
 
