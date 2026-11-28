@@ -113,6 +113,8 @@ The [CORE interface decision](decisions/0002-core-api-interface.md) defines the 
 - [x] Document typed iteration, export handling, explicit registration and credential claiming. Verify sanitized diagnostics and native read-only Fetch recovery separately from SDK retries.
 **Acceptance:** consumer examples, pagination and raw artifact integrity tests, no browser-side secret usage.
 
+The circuit transition diagnostics follow-up is required for Gate A acceptance. The focused change emits sanitized events from the four state transitions. A controlled HTTP outage and recovery test verified concurrent admission, stale completions, credential rotation, anonymous isolation and observer failures. Clean public archives passed 156 tests, deterministic generation, lint and the 34-file package check on Node 22.13.0, 22.23.5, 24.0.0, 24.22.3, 26.0.0 and 26.13.1. The pinned contract verifier and seven tooling tests passed. Review is pending.
+
 ### JS-07 — Gate A acceptance and release candidate
 
 **Objective:** Qualify and review a Gate A release candidate.  

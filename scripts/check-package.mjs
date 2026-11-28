@@ -162,7 +162,7 @@ check().catch((error) => {
 });
 `);
   writeFileSync(join(consumer, "esm.mts"), `
-import { createHttpTransport, createVatClient, toInt64, type ApiInput, type ApiResult, type PaginationOptions,
+import { createHttpTransport, createVatClient, toInt64, type ApiInput, type ApiResult, type ClientDiagnostic, type PaginationOptions,
   type HttpTransportResponse, type Int64Input } from "@vat-engine/sdk";
 const value: Int64Input = 9223372036854775807n;
 const bigint: bigint = toInt64(value);
@@ -172,7 +172,12 @@ const input: ApiInput<"vat.calculateAndPersist"> = {
 };
 const result: Promise<ApiResult<"vat.calculateAndPersist">> = createVatClient().vat.calculateAndPersist(input);
 const options: PaginationOptions<"transactions.list"> = { query: { country: "DE", limit: 10 }, maxPages: 50 };
-const client = createVatClient();
+function onDiagnostic(event: ClientDiagnostic) {
+  if (event.phase === "circuit_transition" && event.to === "half-open") {
+    const previous: "open" = event.from;
+  }
+}
+const client = createVatClient({ onDiagnostic });
 for await (const page of client.transactions.pages(options)) {
   const cursor: string | null | undefined = page.data.next_cursor;
   const status: 200 = page.metadata.status;

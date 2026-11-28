@@ -525,22 +525,109 @@ test("429 and business conflicts neither open a circuit nor leak across credenti
   assert.equal(calls.length, 5);
 });
 
+test("circuit diagnostics report genuine transitions through outages, stale calls and isolated recovery", { timeout: 5000 }, async (t) => {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const cooldownMs = 1000;
+  const staleArrival = Promise.withResolvers();
+  const recoveryArrival = Promise.withResolvers();
+  const cursor = "fixture-private-cursor";
+  const requestId = "fixture-private-request-id";
+  const detail = "fixture-private-financial-detail";
+  let recovered = false;
+  let anonymousOutage = false;
+  const { config, calls } = await local(t, (call, res) => {
+    const url = new URL(call.url, config.baseUrl);
+    if (url.searchParams.get("cursor") === cursor) return staleArrival.resolve(res);
+    if (call.headers["x-api-key"] === keys.first && recovered) return recoveryArrival.resolve(res);
+    if (call.headers["x-api-key"] === keys.first || (call.url === "/health" && anonymousOutage)) {
+      return send(res, 503, { error: "fixture_outage", detail }, { "X-Request-ID": requestId });
+    }
+    return send(res, 200, {});
+  });
+  const events = [];
+  const client = createVatClient({
+    ...config, apiKey: keys.first, circuit: { failureThreshold: 1, cooldownMs },
+    retry: { ...fast, maxAttempts: 2 },
+    onDiagnostic(event) {
+      events.push(event);
+      if (event.phase !== "circuit_transition") return;
+      if (event.from === "closed") throw new Error("synchronous fixture observer failure");
+      return Promise.reject(new Error("asynchronous fixture observer failure"));
+    },
+  });
+  const read = "GET /v1/transactions";
+  const health = "GET /health";
+  const transitions = () => events.filter(({ phase }) => phase === "circuit_transition");
+  const transition = (operation, from, to) => ({ phase: "circuit_transition", operation, from, to });
+  const stale = assert.rejects(client.transactions.list({
+    query: { cursor }, headers: { "X-VAT-Expected-Context": ctxA },
+  }), error("server", 503));
+  const staleResponse = await staleArrival.promise;
+
+  await assert.rejects(client.request(read), error("server", 503));
+  assert.equal(calls.length, 3, "The closed circuit permits the normal read retry");
+  await assert.rejects(client.request(read), error("circuit_open"));
+  send(staleResponse, 503, { error: "fixture_outage", detail }, { "X-Request-ID": requestId });
+  await stale;
+  assert.equal(calls.length, 3, "A stale call cannot retry or update the opened circuit");
+  assert.deepEqual(transitions(), [transition(read, "closed", "open")]);
+  await client.request(health);
+
+  now += cooldownMs;
+  await assert.rejects(client.request(read), error("server", 503));
+  assert.equal(calls.length, 5, "A half-open probe has a single SDK attempt");
+  await assert.rejects(client.request(read), error("circuit_open"));
+
+  now += cooldownMs;
+  recovered = true;
+  const recovery = client.request(read);
+  const recoveryResponse = await recoveryArrival.promise;
+  await assert.rejects(client.request(read), error("circuit_open"));
+  client.rotateApiKey(keys.rotated);
+  await client.request(read);
+  anonymousOutage = true;
+  await assert.rejects(client.request(health), error("server", 503));
+  await client.request(read);
+  send(recoveryResponse, 200, {});
+  await recovery;
+
+  now += cooldownMs;
+  anonymousOutage = false;
+  await client.request(health);
+  assert.deepEqual(transitions(), [
+    transition(read, "closed", "open"),
+    transition(read, "open", "half-open"),
+    transition(read, "half-open", "open"),
+    transition(read, "open", "half-open"),
+    transition(health, "closed", "open"),
+    transition(read, "half-open", "closed"),
+    transition(health, "open", "half-open"),
+    transition(health, "half-open", "closed"),
+  ]);
+  assert(transitions().every(Object.isFrozen));
+  const diagnostics = JSON.stringify(events);
+  for (const secret of [...Object.values(keys), ctxA, cursor, config.baseUrl, requestId, detail, "fixture_outage"]) {
+    assert(!diagnostics.includes(secret));
+  }
+});
+
 test("failed probes reopen the circuit and successful probes close it after a simulated extended outage", (t) => {
   let now = 0;
   t.mock.method(performance, "now", () => now);
   const circuit = new CircuitBreaker(1, 30_000);
-  circuit.finish(circuit.acquire(), "failure");
+  circuit.finish(circuit.acquire().ticket, "failure");
   for (let elapsed = 0; elapsed < 600_000; elapsed += 30_000) {
     assert.throws(() => circuit.acquire(), error("circuit_open"));
     now += 30_000;
-    const probe = circuit.acquire();
+    const { ticket: probe } = circuit.acquire();
     assert.equal(probe.kind, "half-open");
     assert.throws(() => circuit.acquire(), error("circuit_open"));
     circuit.finish(probe, "failure");
   }
   now += 30_000;
-  circuit.finish(circuit.acquire(), "healthy");
-  assert.equal(circuit.acquire().kind, "closed");
+  circuit.finish(circuit.acquire().ticket, "healthy");
+  assert.equal(circuit.acquire().ticket.kind, "closed");
 });
 
 test("jitter is bounded exponentially and Retry-After can exceed its cap without exceeding the invocation budget", (t) => {
