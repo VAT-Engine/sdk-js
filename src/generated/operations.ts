@@ -5820,6 +5820,17 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
+        /** @description Forbidden. The key lacks a required scope, the context assertion does not match, or the key is a sandbox key. */
+        UnionOSSFilingForbidden: {
+            headers: {
+                "X-Request-ID": components["headers"]["RequestID"];
+                "X-VAT-Environment": components["headers"]["VATEnvironment"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
     };
     parameters: {
         /** @description Supply one previously enrolled context ID. After authentication a malformed or repeated header returns 400 invalid_expected_context. A different valid ID returns 403 auth_context_mismatch before any business operation. */
@@ -6867,7 +6878,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            403: components["responses"]["InsufficientScope"];
+            403: components["responses"]["UnionOSSFilingForbidden"];
             /** @description A locked return period already exists for the requested quarter */
             409: {
                 headers: {
@@ -7066,7 +7077,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            403: components["responses"]["InsufficientScope"];
+            403: components["responses"]["UnionOSSFilingForbidden"];
             /** @description No locked return period exists for the requested quarter */
             404: {
                 headers: {

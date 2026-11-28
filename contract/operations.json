@@ -4819,7 +4819,7 @@
       "scopes": [
         "full"
       ],
-      "wireSha256": "aec56536b91d926485765058aa67a3ec0865bd21a1244c0a9546d81d98544680"
+      "wireSha256": "e9de3b8759b229aba2c8c5445aff62afb71cd3d393d20bbead28830dfc79b7b4"
     },
     "POST /v1/reports/locked-return-periods/union-oss/filed": {
       "authentication": "api_key",
@@ -4920,7 +4920,7 @@
       "scopes": [
         "full"
       ],
-      "wireSha256": "84e07fd5910a05af7e29eb1e1bd80ff1cfc0ee904239338aefcec67791d0707b"
+      "wireSha256": "062f8d48d1ae516e326d92d51c1fa3a5793bedc3acf29ea632b26bb0a251fb95"
     },
     "POST /v1/sources": {
       "authentication": "api_key",

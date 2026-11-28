@@ -291,13 +291,15 @@ test("normalized supply bytes and exact signed amounts survive an eligible repla
 });
 
 test("named operations retain preflight controls and the pinned sandbox error variant", async (t) => {
+  const { body } = getFixture("filing-sandbox-lock").exchanges[0].response;
+  const { error: code, detail } = JSON.parse(body);
   const { config, calls } = await local(t, (call, res) => {
     if (call.url === "/v1/auth/context") {
       res.writeHead(200, { "Content-Type": json, "Cache-Control": "no-store", "X-VAT-Environment": "sandbox" });
       res.end('{"context_id":"' + contextId + '","environment":"sandbox","scopes":["read-only"]}');
     } else {
       res.writeHead(403, { "Content-Type": json });
-      res.end(getFixture("filing-sandbox-lock").exchanges[0].response.body);
+      res.end(body);
     }
   });
   const binding = { baseUrl: config.baseUrl, contextId, environment: "sandbox" };
@@ -308,7 +310,7 @@ test("named operations retain preflight controls and the pinned sandbox error va
   const ordinary = createVatClient({ ...config, apiKey: key });
   await assert.rejects(ordinary.reports.lockUnionOssReturnPeriod({ query: { period: "2026-Q1" } }), (error) => {
     assert.equal(error.status, 403);
-    assert.deepEqual(error.getServerError(), { code: "sandbox_filing_unavailable" });
+    assert.deepEqual(error.getServerError(), { code, detail });
     return true;
   });
   assert.equal(calls.length, 2);

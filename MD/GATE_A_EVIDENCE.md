@@ -1,6 +1,6 @@
 # JS-07 Gate A release candidate evidence
 
-The owner accepted the independent candidate implementation review on 2026-11-28 for SDK `5bbcb82cbcc6eae1eade48e81d4bded4ff563ecf`. No new P0, P1 or P2 findings were reported. All 11 GitHub checks passed. CodeQL reported no new alerts and the completed scoped runtime scan reported no findings. The candidate version is `0.1.0-rc.1`. Gate A acceptance is pending. [Candidate review](https://github.com/VAT-Engine/sdk-js/pull/15) · [Checks at the reviewed commit](https://github.com/VAT-Engine/sdk-js/pull/15/checks?head_sha=5bbcb82cbcc6eae1eade48e81d4bded4ff563ecf) · [Merged runtime baseline](https://github.com/VAT-Engine/sdk-js/commit/aa4936b137d74c250f683f38953792e7e3b601dc)
+The owner accepted the independent candidate implementation review on 2026-11-28 for SDK `5bbcb82cbcc6eae1eade48e81d4bded4ff563ecf`. No new P0, P1 or P2 findings were reported. All 11 GitHub checks passed. CodeQL reported no new alerts and the completed scoped runtime scan reported no findings. That review covered `0.1.0-rc.1`. Gate A acceptance is pending. [Candidate review](https://github.com/VAT-Engine/sdk-js/pull/15) · [Checks at the reviewed commit](https://github.com/VAT-Engine/sdk-js/pull/15/checks?head_sha=5bbcb82cbcc6eae1eade48e81d4bded4ff563ecf) · [Merged runtime baseline](https://github.com/VAT-Engine/sdk-js/commit/aa4936b137d74c250f683f38953792e7e3b601dc)
 
 | Area | Evidence |
 | --- | --- |
@@ -43,4 +43,10 @@ Hosted strict-context acceptance remains pending. It requires independently enro
 
 The hosted acceptance receipt references the qualification manifest. It requires the exact SDK, API and contract identities, authorized scopes and rotation controls, SDK dispatch counters, backend before/after effects and successful business and job controls.
 
-Remaining qualification gates include the corrected public contract, hosted acceptance and independent application consumer approval. The follow-up regression also needs review. Registry namespace ownership and first publication approval are separate. The public package metadata lookup returned 404 and does not establish namespace ownership. A future release requires separate approval and a release-only trusted publisher. [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
+## Public contract reconfirmation for 0.1.0-rc.2
+
+On 2026-11-28 the canonical CORE artifact returned HTTP 200 with SHA-256 `968ad8804d7ef5a1192548015b31c90a3fc14b6a08c677708f51fc7ef52ecc95`. The comparison found two updated filing operations and one added response component. The operation set, existing schemas, replay policy and numeric mappings are unchanged. Both fixtures now assert HTTP 403, `sandbox_filing_unavailable` and the required detail. [Canonical OpenAPI](https://vat-engine.app/openapi.yaml) · [Verified manifest](../contract/manifest.json)
+
+Two offline bundle assemblies matched byte for byte. The offline verifier covered 55 operations, 964 local references, 22 cases, 33 exchanges and 14 supply reference cases. All seven tooling tests and 160 SDK tests passed on Node 26.13.1. Lint, type checks, deterministic generation, the 35-file package check and packed ESM, CommonJS and TypeScript consumers passed.
+
+Final hosted qualification and independent application acceptance against the final archive remain pending. Registry namespace ownership and first publication approval are separate. The public package metadata lookup returned 404 and does not establish namespace ownership. A future release requires separate approval and a release-only trusted publisher. [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
