@@ -329,12 +329,13 @@ test("treats a 202 Location as response metadata and does not request it", async
 });
 
 for (const id of ["filing-sandbox-lock", "filing-sandbox-file"]) {
-  test(`deployed incomplete envelope: ${id}`, async (t) => {
+  test(`documented sandbox filing denial: ${id}`, async (t) => {
     const { operation, exchanges: [{ request, response }] } = fixture(id);
+    const { error: code, detail } = JSON.parse(response.body);
     const client = createHttpTransport(await local(t, (_req, res) => replyFixture(response, res)));
     await assert.rejects(client.request(operation, { query: request.query }), (error) => {
       typed("authorization", 403)(error);
-      assert.deepEqual(error.getServerError(), { code: "sandbox_filing_unavailable" });
+      assert.deepEqual(error.getServerError(), { code, detail });
       return true;
     });
   });
@@ -345,6 +346,7 @@ test("handles undocumented, malformed and non-JSON errors without exposing raw b
     [502, "text/html", "<html>fixture-private</html>", "server", undefined],
     [418, json, '{"error":"future_error","detail":"explicit information"}', "http", { code: "future_error", detail: "explicit information" }],
     [401, json, '{"error":', "authentication", undefined],
+    [403, json, '{"error":"incomplete_error"}', "authorization", { code: "incomplete_error" }],
     [404, json, '{"detail":"Missing"}', "not_found", { detail: "Missing" }],
     [409, json, '{"error":[]}', "conflict", undefined],
     [503, json, '{"detail":"' + "x".repeat(70 * 1024) + '"}', "server", undefined],

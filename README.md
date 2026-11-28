@@ -1,6 +1,6 @@
 # Official VAT Engine SDK for TypeScript and JavaScript. Integrate EU VAT calculations, reporting, and compliance workflows into server-side applications.
 
-Version `0.1.0-rc.1` is an unpublished Gate A review candidate for server-side direct HTTP use. Hosted strict-context acceptance and public contract reconfirmation are pending. Durable delivery is unavailable. [Implementation plan](https://github.com/VAT-Engine/sdk-js/blob/main/MD/IMPLEMENTATION_PLAN.md) · [Changelog](CHANGELOG.md)
+Version `0.1.0-rc.2` is an unpublished Gate A review candidate for server-side direct HTTP use. Final hosted qualification and independent application acceptance remain pending. Durable delivery is unavailable. [Implementation plan](https://github.com/VAT-Engine/sdk-js/blob/main/MD/IMPLEMENTATION_PLAN.md) · [Changelog](CHANGELOG.md)
 
 ## Install the local candidate
 
@@ -13,7 +13,7 @@ npm pack --ignore-scripts
 ```
 
 ```sh
-npm install --ignore-scripts /path/to/vat-engine-sdk-0.1.0-rc.1.tgz
+npm install --ignore-scripts /path/to/vat-engine-sdk-0.1.0-rc.2.tgz
 ```
 
 ## Support matrix

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-rc.2
+
+- Synchronize the public CORE contract for both sandbox Union OSS filing rejections. Each returns HTTP 403, `sandbox_filing_unavailable`, and a required `detail`.
+
 ## 0.1.0-rc.1
 
 Unpublished Gate A review candidate for direct HTTP use. Hosted strict-context acceptance and contract reconfirmation remain pending.

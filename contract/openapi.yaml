@@ -5325,7 +5325,7 @@ paths:
             X-VAT-Environment:
               $ref: '#/components/headers/VATEnvironment'
         '403':
-          $ref: '#/components/responses/InsufficientScope'
+          $ref: '#/components/responses/UnionOSSFilingForbidden'
         '409':
           description: A locked return period already exists for the requested quarter
           content:
@@ -5430,7 +5430,7 @@ paths:
             X-VAT-Environment:
               $ref: '#/components/headers/VATEnvironment'
         '403':
-          $ref: '#/components/responses/InsufficientScope'
+          $ref: '#/components/responses/UnionOSSFilingForbidden'
         '404':
           description: No locked return period exists for the requested quarter
           content:
@@ -12787,6 +12787,27 @@ components:
           $ref: '#/components/headers/RequestID'
         X-VAT-Environment:
           $ref: '#/components/headers/VATEnvironment'
+    UnionOSSFilingForbidden:
+      description: Forbidden. The key lacks a required scope, the context assertion does not match, or
+        the key is a sandbox key.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+        X-VAT-Environment:
+          $ref: '#/components/headers/VATEnvironment'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            insufficient_scope:
+              $ref: '#/components/examples/InsufficientScope'
+            auth_context_mismatch:
+              $ref: '#/components/examples/AuthContextMismatch'
+            sandbox_filing_unavailable:
+              value:
+                error: sandbox_filing_unavailable
+                detail: Sandbox API keys cannot lock or mark Union OSS return periods as filed.
   examples:
     InvalidExpectedContext:
       value:
