@@ -153,12 +153,18 @@ async function exercise(t, database, outageMs) {
   const execution = { ...durableExecutionDefaults, concurrency: 2 };
   let key = "fixture-a1";
   const diagnostics = [];
-  const workers = Array.from({ length: 2 }, () => createDurableWorker(app.storage, {
-    bindingIds: [binding.id], execution, pollMs: 150, resolveCredential: async () => key,
-    onDiagnostic: event => { diagnostics.push(event); },
-  }));
-  t.after(() => Promise.all(workers.map(worker => worker.stop(2000))));
-  workers.forEach(worker => worker.start());
+  function startWorkers() {
+    const workers = Array.from({ length: 2 }, () => createDurableWorker(app.storage, {
+      bindingIds: [binding.id], execution, pollMs: 150, resolveCredential: async () => key,
+      onDiagnostic: event => { diagnostics.push(event); },
+    }));
+    const stop = () => Promise.all(workers.map(worker => worker.stop(2000)));
+    t.after(stop);
+    workers.forEach(worker => worker.start());
+    return stop;
+  }
+
+  const stopOutageWorkers = startWorkers();
   // Recovery respects work already scheduled against the full default backoff ceiling.
   const recoveryBudgetMs = execution.backoffCapMs + 2 * execution.invocationMs;
   await eventually(async () => (await app.storage.operations.statistics(binding.id)).states.delivered === 4,
@@ -177,8 +183,10 @@ async function exercise(t, database, outageMs) {
   for (const { at } of outageProbes) {
     assert.ok(outageProbes.filter(probe => probe.at >= at && probe.at < at + 1000).length <= 4);
   }
-  // Start the ambiguous delivery after the outage backlog drains. Keep the persisted Retry-After
-  // and backoff of those outage jobs independent of this short, reviewed replay window.
+  // The outage has fully drained. Use new worker instances for the separate lost-ack drill.
+  // An open circuit on an idle outage worker is entitled to decline a new manual retry.
+  assert.ok((await stopOutageWorkers()).every(result => result.drained));
+  startWorkers();
   const sale = input("sale");
   sale.event.external_order_id = "pilot-original";
   const admitted = await app.commitOrder(binding.id, "pilot-sale", sale);

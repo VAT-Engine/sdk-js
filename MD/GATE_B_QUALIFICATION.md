@@ -46,7 +46,9 @@ HTTPS certificates. Run with npm 11.20.0, any supported Node.js major, Docker an
 checkout with the accepted merge in its local Git history. The application uses the default
 backoff ceiling of five minutes, and the peer sends Retry-After of 20 seconds. The drain
 observation window allows persisted backoff after the peer becomes ready. It imposes a finite
-limit derived from the configured ceiling and invocation deadline.
+limit derived from the configured ceiling and invocation deadline. The worker instances are
+drained after all outage jobs settle. Separate worker instances on the same store exercise
+the subsequent lost-response and credential rotation drill, with its own one-shot approval.
 
 ```sh
 bash scripts/test-gate-b.sh
