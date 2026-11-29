@@ -194,7 +194,7 @@ remain private npm candidates. Dispatch, automatic replay and destructive cleanu
 - [x] Explicit lifecycle/start/stop or drain; bounded concurrency, atomic claims and leases, crash recovery, per-attempt key resolution/verification; never auto-rebind after context change. Same-request assertion required; fail closed.
 - [x] Only queue retries own scheduled attempts; prevent nested HTTP retry multiplication. Backoff/jitter, Retry-After, configured delivery horizon, circuit breaking/rate control and recovery; no busy loop.
 - [x] Stable sale receipt/UUID resolution for linked refunds, ordered revisions and independent concurrency; preserve frozen request bytes after first dispatch. Do not auto-advance revision to bypass 409.
-**Local acceptance evidence:** The archived packages passed 15 enqueue and 17 worker tests on
+**Local acceptance evidence:** The archived packages passed 15 enqueue and 19 worker tests on
 PostgreSQL 18.7 with native HTTPS against disposable peers. The worker tests cover admission across
 two workers, independent families, ordered revisions, lease renewal, stale generation and epoch,
 bounded drain, exact int64 and byte transmission, strict account/environment/scope verification,
@@ -206,11 +206,18 @@ The synthetic continuation policy exercised a lost response followed by a restar
 produced two synthetic effects. The replay used identical sale bytes, returned the original UUID as
 a duplicate, and the correction used that UUID. The default policy left ambiguity unresolved
 without a second POST. The approved fixture timing defaults were checked, and bounded fault tests
-used shorter configured values. PostgreSQL schema v2 holds worker metadata and leaves admitted
-intent v1 unchanged. Direct RC.3 reproduced its accepted archive SHA-256
+used shorter configured values. PostgreSQL schema v3 adds receipt integrity over binding, job,
+accepted attempt, frozen request digest and validated receipt fields. Legacy receipts without
+proof fail closed. The tests reject a substituted UUID, a different attempt, a mismatched request
+digest, a changed attempt outcome and a modified acceptance timestamp. No dependent request is
+frozen or dispatched in these cases. A PostgreSQL COMMIT barrier stages renewal beyond the
+previous lease expiry and checks that an independent claim waits on the common slot guard.
+After commit the database shows one active lease, and the other family progresses once the slot
+is released. Admitted intent v1 remains unchanged. Direct RC.3 reproduced its accepted archive SHA-256
 `e0ecfacd050d6a31269756e704bcc60562f23c9f42a2656b86b4bb457c76ec38`.
 
-The candidate awaits independent review. Hosted qualification and a deployment-specific
+The receipt integrity and shared renewal fixes await independent review. Separate review findings
+on continuation classification and asynchronous diagnostics remain tracked. Hosted qualification and a deployment-specific
 continuation policy remain open for Gate B. JS-11 owns compaction, upgrade/rollback qualification
 and operational reconciliation. [Worker instructions](../packages/durable/README.md#run-the-worker)
 

@@ -6,9 +6,9 @@ import { normalizeBase } from "../../../src/http-request.js";
 import { normalizeSupplyReferences } from "../../../src/supply-references.js";
 import { committedSupplySchema, contractSha256 } from "./committed-supply-schema.js";
 import { hasExplicitCountry } from "./historical-country.js";
-import type { FrozenSupply, PreparedIntent, StoredJob, SupplyFacts, SupplyIdentity } from "./storage.js";
+import type { FrozenSupply, PreparedIntent, ReceiptAttempt, StoredJob, SupplyFacts, SupplyIdentity } from "./storage.js";
 import { DurableError } from "./types.js";
-import type { BindingEnrollment, CommittedSupplyIntent, SupplyEventType, SupplyKind, TrustedBinding } from "./types.js";
+import type { BindingEnrollment, CommittedSupplyIntent, DeliveryReceipt, SupplyEventType, SupplyKind, TrustedBinding } from "./types.js";
 
 const media = "application/json";
 const operation = "POST /v1/supplies";
@@ -81,7 +81,7 @@ function canonicalBinding(binding: CanonicalBinding): CanonicalBinding {
   return { baseUrl: binding.baseUrl, contextId: binding.contextId, environment: binding.environment };
 }
 
-function domainHash(kind: "intent" | "request", text: string): Promise<string> {
+function domainHash(kind: "intent" | "request" | "receipt", text: string): Promise<string> {
   return sha256Hex(utf8.encode("vat-engine.durable." + kind + ".v1\0" + text));
 }
 
@@ -195,17 +195,36 @@ export async function prepareIntent(binding: TrustedBinding, snapshot: ReturnTyp
   }
 }
 
-function verifyReceipt(job: StoredJob): void {
-  const receipt = job.receipt;
+/** Hash only verified receipt fields and the accepted attempt's exact immutable identity. */
+export function receiptSha256(binding: TrustedBinding, job: StoredJob, receipt: DeliveryReceipt,
+  attempt: ReceiptAttempt): Promise<string> {
+  const { id, httpStatus, result, sourceProfileId, revision, eventType, supplyDate, acceptedAt } = receipt;
+  const { id: attemptId, generation, epoch, requestSha256 } = attempt;
+  if (!uuid.test(id) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/u.test(acceptedAt) ||
+      !Number.isFinite(Date.parse(acceptedAt)) ||
+      !((httpStatus === 200 && result === "duplicate") || (httpStatus === 201 && result === "imported")) ||
+      sourceProfileId !== job.identity.sourceProfileId || revision !== job.identity.revision ||
+      eventType !== job.identity.eventType || supplyDate !== job.facts.supplyDate ||
+      !uuid.test(attemptId) || !uuid.test(generation) || !/^[1-9]\d*$/u.test(epoch) ||
+      !shaPattern.test(requestSha256) || requestSha256 !== job.envelope.frozen?.requestSha256) {
+    throw new DurableError("corrupt_record");
+  }
+  return domainHash("receipt", canonical({
+    binding: { id: binding.id, ...canonicalBinding(binding) },
+    jobId: job.jobId,
+    attempt: { id: attemptId, generation, epoch, requestSha256 },
+    receipt: { id, httpStatus, result, sourceProfileId, revision, eventType, supplyDate, acceptedAt },
+  }));
+}
+
+async function verifyReceipt(binding: TrustedBinding, job: StoredJob): Promise<void> {
+  const { receipt, receiptIntegrity } = job;
   if (receipt === null) {
-    if (job.state === "delivered") throw new TypeError();
+    if (job.state === "delivered" || receiptIntegrity != null) throw new TypeError();
     return;
   }
-  if (job.state !== "delivered" || !uuid.test(receipt.id) || !Number.isFinite(Date.parse(receipt.acceptedAt)) ||
-      !((receipt.httpStatus === 200 && receipt.result === "duplicate") ||
-        (receipt.httpStatus === 201 && receipt.result === "imported")) ||
-      receipt.sourceProfileId !== job.identity.sourceProfileId || receipt.revision !== job.identity.revision ||
-      receipt.eventType !== job.identity.eventType || receipt.supplyDate !== job.facts.supplyDate) {
+  if (job.state !== "delivered" || !receiptIntegrity?.attempt ||
+      await receiptSha256(binding, job, receipt, receiptIntegrity.attempt) !== receiptIntegrity.sha256) {
     throw new TypeError();
   }
 }
@@ -222,8 +241,10 @@ export async function verifyStoredJob(binding: TrustedBinding, job: StoredJob): 
   if (stored === null && envelope.bodyUtf8 === null && envelope.frozen === null && job.state === "delivered") {
     throw new DurableError("unsupported_record");
   }
+  if (job.receipt !== null && job.receiptIntegrity?.version !== 1) {
+    throw new DurableError("unsupported_record");
+  }
   try {
-    verifyReceipt(job);
     if (typeof stored !== "string" || !shaPattern.test(envelope.intentSha256) ||
         !shaPattern.test(envelope.bodySha256)) throw new TypeError();
     if (await domainHash("intent", stored) !== envelope.intentSha256) throw new TypeError();
@@ -256,6 +277,7 @@ export async function verifyStoredJob(binding: TrustedBinding, job: StoredJob): 
     } else if (job.state === "queued" && identity.saleJobId === null) {
       throw new TypeError();
     }
+    await verifyReceipt(binding, job);
   } catch {
     throw new DurableError("corrupt_record");
   }

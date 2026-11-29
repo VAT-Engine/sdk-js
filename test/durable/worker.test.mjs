@@ -9,7 +9,7 @@ import process from "node:process";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
-import { createDurableQueue, createDurableWorker, durableExecutionDefaults } from "@vat-engine/durable";
+import { DurableError, createDurableQueue, createDurableWorker, durableExecutionDefaults } from "@vat-engine/durable";
 import { createPostgresStorage } from "@vat-engine/durable-postgres";
 
 const fixtures = JSON.parse(readFileSync("cases.json", "utf8"));
@@ -223,6 +223,50 @@ test("real PostgreSQL and native HTTPS durable worker", async t => {
     assert.deepEqual(await enqueue(binding, "refund-padded", sale.jobId), settledRefund);
   });
 
+  await t.test("tampered retained receipts fail reads, repeats and dependent dispatch", async t => {
+    const cases = [
+      ['corrupt_record', `UPDATE vat_durable.receipt SET remote_id='00000000-0000-4000-8000-000000000099' WHERE (binding_id,job_id)=($1,$2)`],
+      ['corrupt_record', `WITH replacement AS (
+        INSERT INTO vat_durable.dispatch_attempt
+          (binding_id,job_id,generation,lease_epoch,id,lease_owner,request_digest,granted_at,send_until,outcome)
+        SELECT binding_id,job_id,generation,lease_epoch+1,gen_random_uuid(),lease_owner,request_digest,granted_at,send_until,outcome
+        FROM vat_durable.dispatch_attempt WHERE (binding_id,job_id)=($1,$2) RETURNING id
+      ) UPDATE vat_durable.receipt SET attempt_id=(SELECT id FROM replacement) WHERE (binding_id,job_id)=($1,$2)`],
+      ['corrupt_record', `UPDATE vat_durable.dispatch_attempt SET request_digest=repeat('f',64) WHERE (binding_id,job_id)=($1,$2)`],
+      ['corrupt_record', `UPDATE vat_durable.dispatch_attempt SET outcome='rejected' WHERE (binding_id,job_id)=($1,$2)`],
+      ['corrupt_record', `UPDATE vat_durable.receipt SET accepted_at=accepted_at+interval '1 microsecond' WHERE (binding_id,job_id)=($1,$2)`],
+      ['unsupported_record', `UPDATE vat_durable.receipt SET attempt_id=NULL,integrity_version=NULL,integrity_sha256=NULL
+        WHERE (binding_id,job_id)=($1,$2)`],
+    ];
+    for (const [expected, mutation] of cases) {
+      const remote = await peer(t);
+      const binding = await enroll(remote);
+      const sale = await enqueue(binding, "sale");
+      const first = worker(t, binding);
+      first.start();
+      await workState(binding, sale, "delivered");
+      await first.stop();
+      const refund = await enqueue(binding, "refund", sale.jobId);
+
+      assert.equal((await pool.query(mutation, [binding.id, sale.jobId])).rowCount, 1);
+      const rejected = error => error instanceof DurableError && error.code === expected;
+      await assert.rejects(queue.getJob(binding.id, sale.jobId), rejected);
+      await assert.rejects(enqueue(binding, "sale-padded"), rejected);
+      await assert.rejects(enqueue(binding, "refund-next", sale.jobId), rejected);
+
+      const recovery = worker(t, binding);
+      recovery.start();
+      await workState(binding, refund, "quarantined");
+      await recovery.stop();
+      assert.equal(remote.posts.length, 1);
+      assert.equal(remote.preflights.length, 1);
+      const retained = await observation(binding, refund);
+      assert.equal(retained.envelope.frozen, null);
+      assert.equal(retained.reason, expected);
+      assert.deepEqual(await attempts(binding, refund), []);
+    }
+  });
+
   await t.test("wrong context, wrong environment, missing scope and cache validation have zero POSTs", async t => {
     for (const invalid of [{ context_id: otherContext }, { environment: "sandbox" }, { scopes: ["read_only"] }, {}]) {
       const remote = await peer(t, { preflight(res, supported) {
@@ -373,12 +417,23 @@ test("real PostgreSQL and native HTTPS durable worker", async t => {
     const short = await peer(t, { post: res => res.destroy() });
     const limited = await enroll(short);
     const sale = await enqueue(limited, "sale");
-    const policy = continuation(limited, 350);
-    const first = worker(t, limited, { continuation: policy, pollMs: 1000 });
+    const policy = continuation(limited, 2500);
+    let initialClaim = false;
+    const oneClaim = {
+      ...storage,
+      async claimDue(scope) {
+        if (initialClaim) return null;
+        const claim = await storage.claimDue(scope);
+        if (claim) initialClaim = true;
+        return claim;
+      },
+    };
+    const first = worker(t, limited, { continuation: policy }, oneClaim);
     first.start();
     await workState(limited, sale, "retry_scheduled");
     await first.stop();
-    await delay(400);
+    await waitFor(async () => (await pool.query(`SELECT continuation_until <= clock_timestamp() AS expired
+      FROM vat_durable.job WHERE (binding_id,id)=($1,$2)`, [limited.id, sale.jobId])).rows[0].expired);
     worker(t, limited, { continuation: policy }).start();
     await workState(limited, sale, "outcome_unknown");
     assert.equal(short.posts.length, 1);
@@ -457,6 +512,81 @@ test("real PostgreSQL and native HTTPS durable worker", async t => {
     await workState(binding, higher, "delivered");
     await workState(binding, third, "delivered");
     assert.equal(remote.posts.length, 4);
+  });
+
+  await t.test("a delayed renewal COMMIT cannot over-admit a second family", async t => {
+    await pool.query("CREATE DATABASE app_slot_race");
+    const connections = new pg.Pool({ ...connection, database: "app_slot_race" });
+    t.after(() => connections.end());
+    const adapter = createPostgresStorage(connections);
+    const raceQueue = createDurableQueue(adapter);
+    await adapter.migrate();
+    const binding = await raceQueue.enrollBinding({
+      baseUrl: "https://slots.fixture.invalid/qa", contextId: context, environment: "production",
+      credentialRef: "ref:fixture/slots", maxRetainedJobs: 10,
+    });
+    const first = await raceQueue.enqueue(binding.id, readInput("sale"));
+    const other = await raceQueue.enqueue(binding.id, readInput("sale-independent"));
+    const scope = { bindingIds: [binding.id], execution: { ...execution, concurrency: 1, leaseMs: 5000 } };
+    const claim = await adapter.claimDue(scope);
+    assert.equal(claim.job.jobId, first.jobId);
+    await connections.query(`UPDATE vat_durable.job SET lease_until=clock_timestamp()+interval '1 second'
+      WHERE (binding_id,id)=($1,$2)`, [binding.id, first.jobId]);
+
+    let renewalPid;
+    let claimantPid;
+    let staged;
+    let commit;
+    const renewalStaged = new Promise(resolve => { staged = resolve; });
+    const allowCommit = new Promise(resolve => { commit = resolve; });
+    const renewing = createPostgresStorage({ async connect() {
+      const client = await connections.connect();
+      renewalPid = client.processID;
+      return {
+        release: destroy => client.release(destroy),
+        async query(sql, parameters) {
+          if (sql === "COMMIT") {
+            staged();
+            await allowCommit;
+          }
+          return client.query(sql, parameters);
+        },
+      };
+    } });
+    const claiming = createPostgresStorage({ async connect() {
+      const client = await connections.connect();
+      claimantPid = client.processID;
+      return client;
+    } });
+
+    const renewal = renewing.renew(claim.lease, scope);
+    let second;
+    let claimSettled = false;
+    try {
+      await Promise.race([renewalStaged, renewal.then(() => assert.fail("Renewal must reach the COMMIT barrier"))]);
+      await waitFor(async () => (await connections.query(`SELECT lease_until <= clock_timestamp() AS expired
+        FROM vat_durable.job WHERE (binding_id,id)=($1,$2)`, [binding.id, first.jobId])).rows[0].expired);
+      second = claiming.claimDue(scope);
+      void second.then(() => { claimSettled = true; }, () => { claimSettled = true; });
+      await waitFor(async () => {
+        assert.equal(claimSettled, false, "An independent claim must wait for the renewing transaction");
+        if (claimantPid === undefined) return false;
+        const { rows: [row] } = await connections.query("SELECT $2=ANY(pg_blocking_pids($1)) AS waiting",
+          [claimantPid, renewalPid]);
+        return row.waiting;
+      }, 3000);
+    } finally {
+      commit();
+      await Promise.allSettled(second ? [renewal, second] : [renewal]);
+    }
+
+    assert.equal(await renewal, true);
+    assert.equal(await second, null);
+    const { rows: active } = await connections.query(`SELECT id FROM vat_durable.job
+      WHERE state='leased' AND lease_until > clock_timestamp()`);
+    assert.deepEqual(active, [{ id: first.jobId }]);
+    assert.equal(await adapter.finish(claim.lease, scope, { kind: "pause", reason: "stopped" }), true);
+    assert.equal((await claiming.claimDue(scope)).job.jobId, other.jobId);
   });
 
   await t.test("permit admission rechecks predecessors enqueued during preflight", async t => {

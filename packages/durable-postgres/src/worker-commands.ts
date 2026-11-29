@@ -1,4 +1,4 @@
-import { DurableError, freezeForDispatch, verifyStoredJob } from "@vat-engine/durable/storage";
+import { DurableError, freezeForDispatch, receiptSha256, verifyStoredJob } from "@vat-engine/durable/storage";
 import type {
   DispatchAttempt, DispatchPermit, DurableWorkerStorage, StoredJob, TrustedBinding, WorkerLease,
   WorkerScope,
@@ -44,6 +44,8 @@ interface AttemptRow {
 async function one<Row>(client: PostgresClient, sql: string, values?: unknown[]): Promise<Row | undefined> {
   return (await client.query(sql, values)).rows[0] as Row | undefined;
 }
+export const receiptTimestampFormat = 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"';
+
 const jobKey = (job: JobRef) => [job.bindingId, job.jobId];
 const leaseKey = (lease: WorkerLease) => [...jobKey(lease), lease.generation, lease.epoch];
 
@@ -68,6 +70,16 @@ async function executionRow(client: PostgresClient, ref: JobRef): Promise<Execut
     uncertain, extract(epoch FROM clock_timestamp())::float8*1000 AS now
     FROM vat_durable.job WHERE (binding_id,id)=($1,$2)`, jobKey(ref));
 }
+
+async function lockSlots(client: PostgresClient): Promise<void> {
+  const row = await one(client, "SELECT singleton FROM vat_durable.worker_configuration WHERE singleton FOR UPDATE");
+  if (!row) throw new DurableError("unsupported_storage");
+}
+
+const occupiedFamily = `EXISTS (SELECT FROM vat_durable.job a JOIN vat_durable.series related
+  ON (related.binding_id,related.id)=(a.binding_id,a.series_id)
+  WHERE (related.binding_id,related.family_id)=(s.binding_id,s.family_id)
+    AND a.state='leased' AND a.lease_until > clock_timestamp())`;
 
 const unresolvedEarlier = `EXISTS (SELECT FROM vat_durable.job earlier
   WHERE (earlier.binding_id, earlier.series_id)=(j.binding_id,j.series_id)
@@ -120,8 +132,10 @@ export function workerCommands(transaction: Transaction, findBinding: ReadBindin
     return { row, job, binding };
   }
 
-  async function lockLease(client: PostgresClient, lease: WorkerLease, scope: WorkerScope): Promise<ExecutionRow | undefined> {
+  async function lockLease(client: PostgresClient, lease: WorkerLease, scope: WorkerScope,
+    extendSlot = false): Promise<ExecutionRow | undefined> {
     if (!scope.bindingIds.includes(lease.bindingId) || await generation(client) !== lease.generation) return undefined;
+    if (extendSlot) await lockSlots(client);
     const family = await one(client, `SELECT f.id FROM vat_durable.job j JOIN vat_durable.series s
       ON (s.binding_id,s.id)=(j.binding_id,j.series_id) JOIN vat_durable.series f
       ON (f.binding_id,f.id)=(s.binding_id,s.family_id)
@@ -154,11 +168,12 @@ export function workerCommands(transaction: Transaction, findBinding: ReadBindin
     claimDue(scope) {
       return transaction(async client => {
         const storeGeneration = await generation(client);
-        // Serialize slot allocation across processes. Hold this lock only for local admission.
+        // Serialize claims and lease extensions in generation → slots → family → job order.
+        await lockSlots(client);
         await client.query(`UPDATE vat_durable.worker_configuration SET execution = $1
           WHERE singleton AND execution IS NULL`, [scope.execution]);
         const configuration = await one<{ matches: boolean }>(client, `SELECT execution=$1 AS matches
-          FROM vat_durable.worker_configuration WHERE singleton FOR UPDATE`, [scope.execution]);
+          FROM vat_durable.worker_configuration WHERE singleton`, [scope.execution]);
         if (!configuration?.matches) throw new DurableError("unsupported_storage");
         const slots = await one<{ available: boolean }>(client, `SELECT count(*) < $1 AS available FROM vat_durable.job
           WHERE state='leased' AND lease_until > clock_timestamp()`, [scope.execution.concurrency]);
@@ -173,16 +188,17 @@ export function workerCommands(transaction: Transaction, findBinding: ReadBindin
           AND NOT ${unresolvedEarlier}
           AND (s.anchor_job_id IS NULL OR EXISTS (SELECT FROM vat_durable.receipt r
             WHERE (r.binding_id,r.job_id)=(s.binding_id,s.anchor_job_id)))
-          AND NOT EXISTS (SELECT FROM vat_durable.job a JOIN vat_durable.series related
-            ON (related.binding_id,related.id)=(a.binding_id,a.series_id)
-            WHERE (related.binding_id,related.family_id)=(s.binding_id,s.family_id)
-              AND a.state='leased' AND a.lease_until > clock_timestamp())
+          AND NOT ${occupiedFamily}
           ORDER BY j.next_due_at, j.enqueued_at, j.id LIMIT 1 FOR NO KEY UPDATE OF f SKIP LOCKED`,
         [scope.bindingIds]);
         if (!ref) return null;
         const row = await executionRow(client, ref);
         if (!row || row.due > row.now || (row.expires !== null && row.expires > row.now) ||
             await hasPredecessor(client, ref)) return null;
+        const family = await one<{ available: boolean }>(client, `SELECT NOT ${occupiedFamily} AS available
+          FROM vat_durable.job j JOIN vat_durable.series s ON (s.binding_id,s.id)=(j.binding_id,j.series_id)
+          WHERE (j.binding_id,j.id)=($1,$2)`, jobKey(ref));
+        if (!family?.available) return null;
         // Crashed holders cannot report whether a previously granted send reached the peer.
         const recovered = await client.query(`UPDATE vat_durable.dispatch_attempt SET outcome='unknown'
           WHERE (binding_id,job_id)=($1,$2) AND outcome='pending' RETURNING id`, jobKey(ref));
@@ -221,7 +237,7 @@ export function workerCommands(transaction: Transaction, findBinding: ReadBindin
     },
     renew(lease, scope) {
       return transaction(async client => {
-        if (!await lockLease(client, lease, scope)) return false;
+        if (!await lockLease(client, lease, scope, true)) return false;
         const renewed = await one(client, `UPDATE vat_durable.job SET
           lease_until=clock_timestamp()+$3::integer*interval '1 millisecond'
           WHERE (binding_id,id)=($1,$2) AND lease_until > clock_timestamp() RETURNING id`,
@@ -297,18 +313,22 @@ export function workerCommands(transaction: Transaction, findBinding: ReadBindin
         if (!attempt && result.attemptId !== undefined) return false;
         if (result.kind === "delivered") {
           const { job, binding } = await load(client, lease, row);
-          if (attempt?.digest !== job.envelope.frozen?.requestSha256) return false;
-          await verifyStoredJob(binding, { ...job, state: "delivered", receipt: {
-            ...result.receipt, acceptedAt: new Date(row.now).toISOString(),
-          } });
-          const completed = await one(client, `UPDATE vat_durable.job SET state='delivered',
+          if (!attempt || attempt.digest !== job.envelope.frozen?.requestSha256) return false;
+          await verifyStoredJob(binding, job);
+          const completed = await one<{ acceptedAt: string }>(client, `UPDATE vat_durable.job SET state='delivered',
             lease_owner=NULL, lease_until=NULL, worker_reason=NULL
-            WHERE (binding_id,id)=($1,$2) AND lease_until > clock_timestamp() RETURNING id`, jobKey(lease));
+            WHERE (binding_id,id)=($1,$2) AND lease_until > clock_timestamp()
+            RETURNING to_char(clock_timestamp() AT TIME ZONE 'UTC', '${receiptTimestampFormat}') AS "acceptedAt"`, jobKey(lease));
           if (!completed) return false;
+          const receipt = { ...result.receipt, acceptedAt: completed.acceptedAt };
+          const digest = await receiptSha256(binding, job, receipt, {
+            id: attempt.id, generation: lease.generation, epoch: lease.epoch, requestSha256: attempt.digest,
+          });
           await client.query(`INSERT INTO vat_durable.receipt
-            (binding_id,job_id,remote_id,http_status,result,accepted_at) VALUES ($1,$2,$3,$4,$5,clock_timestamp())`,
-          [...jobKey(lease), result.receipt.id, result.receipt.httpStatus, result.receipt.result]);
-          await client.query(`UPDATE vat_durable.dispatch_attempt SET outcome='accepted' WHERE id=$1`, [result.attemptId]);
+            (binding_id,job_id,remote_id,http_status,result,accepted_at,attempt_id,integrity_version,integrity_sha256)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,1,$8)`,
+          [...jobKey(lease), receipt.id, receipt.httpStatus, receipt.result, receipt.acceptedAt, attempt.id, digest]);
+          await client.query(`UPDATE vat_durable.dispatch_attempt SET outcome='accepted' WHERE id=$1`, [attempt.id]);
           return true;
         }
         const ambiguous = result.kind === "unknown" || (result.kind === "retry" && result.ambiguous === true);

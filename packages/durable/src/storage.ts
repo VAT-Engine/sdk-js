@@ -53,11 +53,26 @@ export interface PreparedIntent {
   readonly state: "queued" | "waiting_dependency" | "needs_attention";
 }
 
+export interface ReceiptAttempt {
+  readonly id: string;
+  readonly generation: string;
+  readonly epoch: string;
+  readonly requestSha256: string;
+}
+
+export interface ReceiptIntegrity {
+  readonly version: number;
+  readonly sha256: string;
+  /** Read from the accepted attempt scoped to this job and binding. */
+  readonly attempt: ReceiptAttempt | null;
+}
+
 export interface StoredJob extends DurableJob {
   readonly identity: SupplyIdentity;
   readonly facts: SupplyFacts;
   readonly envelope: IntentEnvelope;
   readonly receipt: DeliveryReceipt | null;
+  readonly receiptIntegrity?: ReceiptIntegrity | null;
 }
 
 /** Storage is always durable. All reads and writes for admission use the authoritative writer. */
@@ -68,7 +83,7 @@ export interface DurableStorage {
   findJob(bindingId: string, jobId: string): Promise<StoredJob | null>;
 }
 
-export { freezeForDispatch, verifyStoredJob } from "./intent.js";
+export { freezeForDispatch, receiptSha256, verifyStoredJob } from "./intent.js";
 export type {
   ApprovedContinuation, DispatchAttempt, DispatchPermit, DurableWorkerStorage, WorkerClaim, WorkerExecution,
   WorkerFinish, WorkerLease, WorkerReason, WorkerScope,

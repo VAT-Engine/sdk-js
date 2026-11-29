@@ -1,5 +1,5 @@
 // Version 1 is installed in a single PostgreSQL transaction.
-export const schemaVersion = 2;
+export const schemaVersion = 3;
 
 export const migrationV1 = `
 CREATE SCHEMA vat_durable;
@@ -127,4 +127,18 @@ CREATE TABLE vat_durable.dispatch_attempt (
   FOREIGN KEY (binding_id, job_id) REFERENCES vat_durable.job (binding_id, id)
 );
 UPDATE vat_durable.schema_version SET version = 2 WHERE singleton AND version = 1;
+`;
+
+// A legacy receipt has no independent proof. Keep it intact and fail closed on use.
+export const migrationV3 = `
+ALTER TABLE vat_durable.dispatch_attempt
+  ADD UNIQUE (binding_id, job_id, id);
+ALTER TABLE vat_durable.receipt
+  ADD COLUMN attempt_id uuid,
+  ADD COLUMN integrity_version integer CHECK (integrity_version > 0),
+  ADD COLUMN integrity_sha256 text CHECK (integrity_sha256 ~ '^[0-9a-f]{64}$'),
+  ADD CHECK (num_nonnulls(attempt_id, integrity_version, integrity_sha256) IN (0, 3)),
+  ADD FOREIGN KEY (binding_id, job_id, attempt_id)
+    REFERENCES vat_durable.dispatch_attempt (binding_id, job_id, id);
+UPDATE vat_durable.schema_version SET version = 3 WHERE singleton AND version = 2;
 `;
