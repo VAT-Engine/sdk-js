@@ -103,8 +103,8 @@ The worker uses the adapter outside application transactions. Supply the same ex
 across workers of the logical queue. The first claim persists the limits, and incompatible
 settings cause further claims by that worker to fail closed. Use audited migration and runtime
 roles. In addition to enqueue permissions, the worker runtime needs to read the binding, job,
-ordering and receipt relations, lock generation and family rows, and update execution, attempt
-and receipt records through the adapter. The worker holds no connection across credential
+ordering and receipt relations, lock generation and family rows, update execution state, write dispatch
+attempts and insert validated receipts through the adapter. The worker holds no connection across credential
 resolution, retry delay or HTTP. PostgreSQL time controls lease expiry, due work and send
 permits, while the worker also enforces its own monotonic invocation deadline.
 [PostgreSQL row locking](https://www.postgresql.org/docs/18/sql-select.html)

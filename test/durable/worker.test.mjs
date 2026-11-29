@@ -417,6 +417,11 @@ test("real PostgreSQL and native HTTPS durable worker", async t => {
         await release;
         return reply(res, "sale-independent");
       }
+      if (JSON.parse(text).event.external_order_id === "third-independent-sale") {
+        const receipt = JSON.parse(vectors.get("sale-independent").responses.accepted.bodyUtf8);
+        receipt.id = "00000000-0000-4000-8000-000000000031";
+        return send(res, 201, receipt);
+      }
       assert.equal(text, vectors.get("sale-newer").frozen.bodyUtf8);
       reply(res, "sale-newer");
     } });
@@ -424,11 +429,15 @@ test("real PostgreSQL and native HTTPS durable worker", async t => {
     const lower = await enqueue(binding, "sale");
     const higher = await enqueue(binding, "sale-newer");
     const independent = await enqueue(binding, "sale-independent");
+    const thirdInput = readInput("sale-independent");
+    thirdInput.event.external_order_id = "third-independent-sale";
+    const third = await queue.enqueue(binding.id, thirdInput);
     worker(t, binding).start();
     worker(t, binding).start();
     try {
       await waitFor(() => remote.posts.length === 2);
       assert.equal((await observation(binding, higher)).state, "queued");
+      assert.equal((await observation(binding, third)).state, "queued");
       assert.equal((await observation(binding, lower)).state, "leased");
       assert.equal((await observation(binding, independent)).state, "leased");
       const { rows: [running] } = await pool.query(`SELECT j.lease_until,j.lease_owner AS owner,j.lease_epoch::text AS epoch,v.generation
@@ -440,11 +449,47 @@ test("real PostgreSQL and native HTTPS durable worker", async t => {
       assert.equal(await storage.finish({ ...lease, epoch: "0" }, scope, { kind: "pause", reason: "stopped" }), false);
       await waitFor(async () => (await pool.query("SELECT lease_until>$2 AS renewed FROM vat_durable.job WHERE id=$1",
         [lower.jobId, lease_until])).rows[0].renewed, 1100);
+      assert.equal(remote.posts.length, execution.concurrency);
+      assert.equal((await observation(binding, third)).state, "queued");
     } finally {
       unblock();
     }
     await workState(binding, higher, "delivered");
-    assert.equal(remote.posts.length, 3);
+    await workState(binding, third, "delivered");
+    assert.equal(remote.posts.length, 4);
+  });
+
+  await t.test("permit admission rechecks predecessors enqueued during preflight", async t => {
+    let unpause;
+    const resume = new Promise(resolve => { unpause = resolve; });
+    let checks = 0;
+    const remote = await peer(t, {
+      async preflight(res, supported) {
+        if (++checks === 1) await resume;
+        send(res, 200, supported, { "cache-control": "no-store" });
+      },
+      post(res, raw, position) {
+        const vector = position === 1 ? "sale" : "sale-newer";
+        assert.equal(raw, vectors.get(vector).frozen.bodyUtf8);
+        reply(res, vector);
+      },
+    });
+    const binding = await enroll(remote);
+    const higher = await enqueue(binding, "sale-newer");
+    const instance = worker(t, binding);
+    instance.start();
+    let lower;
+    try {
+      await waitFor(() => checks === 1);
+      lower = await enqueue(binding, "sale");
+    } finally {
+      unpause();
+    }
+    await workState(binding, lower, "delivered");
+    await workState(binding, higher, "delivered");
+    assert.equal(remote.posts.length, 2);
+    assert.equal((await observation(binding, higher)).preflights, 2);
+    assert.equal((await observation(binding, higher)).permits, 1);
   });
 
   await t.test("OS process crash retains unknown dispatch and fences stale completion", async t => {

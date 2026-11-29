@@ -194,7 +194,7 @@ remain private npm candidates. Dispatch, automatic replay and destructive cleanu
 - [x] Explicit lifecycle/start/stop or drain; bounded concurrency, atomic claims and leases, crash recovery, per-attempt key resolution/verification; never auto-rebind after context change. Same-request assertion required; fail closed.
 - [x] Only queue retries own scheduled attempts; prevent nested HTTP retry multiplication. Backoff/jitter, Retry-After, configured delivery horizon, circuit breaking/rate control and recovery; no busy loop.
 - [x] Stable sale receipt/UUID resolution for linked refunds, ordered revisions and independent concurrency; preserve frozen request bytes after first dispatch. Do not auto-advance revision to bypass 409.
-**Local acceptance evidence:** The archived packages passed 15 enqueue and 16 worker tests on
+**Local acceptance evidence:** The archived packages passed 15 enqueue and 17 worker tests on
 PostgreSQL 18.7 with native HTTPS against disposable peers. The worker tests cover admission across
 two workers, independent families, ordered revisions, lease renewal, stale generation and epoch,
 bounded drain, exact int64 and byte transmission, strict account/environment/scope verification,
