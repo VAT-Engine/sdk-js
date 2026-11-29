@@ -35,7 +35,7 @@ export interface IntentEnvelope {
   readonly envelopeVersion: 1;
   readonly normalizationVersion: 1;
   readonly comparisonVersion: 1;
-  readonly serializerVersion: 1;
+  readonly serializerVersion: 1 | 2;
   readonly wireVersion: 1;
   readonly contractSha256: string;
   readonly intentSha256: string;
@@ -67,12 +67,19 @@ export interface ReceiptIntegrity {
   readonly attempt: ReceiptAttempt | null;
 }
 
+export interface CompactedIntegrity {
+  readonly version: number;
+  readonly requestSha256: string;
+  readonly sha256: string;
+}
+
 export interface StoredJob extends DurableJob {
   readonly identity: SupplyIdentity;
   readonly facts: SupplyFacts;
   readonly envelope: IntentEnvelope;
   readonly receipt: DeliveryReceipt | null;
   readonly receiptIntegrity?: ReceiptIntegrity | null;
+  readonly compactedIntegrity?: CompactedIntegrity | null;
 }
 
 /** Storage is always durable. All reads and writes for admission use the authoritative writer. */
@@ -83,8 +90,9 @@ export interface DurableStorage {
   findJob(bindingId: string, jobId: string): Promise<StoredJob | null>;
 }
 
-export { freezeForDispatch, receiptSha256, verifyStoredJob } from "./intent.js";
+export { compactedSha256, freezeForDispatch, receiptSha256, verifyStoredJob } from "./intent.js";
 export type {
   ApprovedContinuation, DispatchAttempt, DispatchPermit, DurableWorkerStorage, WorkerClaim, WorkerExecution,
   WorkerFinish, WorkerLease, WorkerReason, WorkerScope,
 } from "./worker-store.js";
+export type { DurableOperations, OperationalJob, OperationTarget, OperatorAction } from "./operations.js";

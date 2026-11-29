@@ -53,3 +53,7 @@ export function createDurableQueue(storage: DurableStorage): DurableQueue {
 export { createDurableWorker, durableExecutionDefaults } from "./worker.js";
 export type { DurableWorker, DurableWorkerOptions } from "./worker.js";
 export type { ApprovedContinuation, DurableWorkerStorage, WorkerExecution, WorkerReason } from "./worker-store.js";
+export type {
+  DurableOperations, ManualRetry, OperationalJob, OperationTarget, OperatorAction,
+  QueueStatistics, ReceiptReconciliation,
+} from "./operations.js";

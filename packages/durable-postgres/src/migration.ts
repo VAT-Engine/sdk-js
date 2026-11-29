@@ -1,5 +1,5 @@
 // Version 1 is installed in a single PostgreSQL transaction.
-export const schemaVersion = 3;
+export const schemaVersion = 4;
 
 export const migrationV1 = `
 CREATE SCHEMA vat_durable;
@@ -141,4 +141,35 @@ ALTER TABLE vat_durable.receipt
   ADD FOREIGN KEY (binding_id, job_id, attempt_id)
     REFERENCES vat_durable.dispatch_attempt (binding_id, job_id, id);
 UPDATE vat_durable.schema_version SET version = 3 WHERE singleton AND version = 2;
+`;
+
+// Only additive metadata. No update of admitted intent, frozen requests or existing receipts.
+export const migrationV4 = `
+ALTER TABLE vat_durable.schema_version ADD COLUMN recovery_id uuid;
+ALTER TABLE vat_durable.job
+  ADD COLUMN compacted_version integer CHECK (compacted_version > 0),
+  ADD COLUMN compacted_sha256 text CHECK (compacted_sha256 ~ '^[0-9a-f]{64}$'),
+  ADD COLUMN compacted_request_sha256 text CHECK (compacted_request_sha256 ~ '^[0-9a-f]{64}$'),
+  ADD CHECK (num_nonnulls(compacted_version, compacted_sha256, compacted_request_sha256) IN (0, 3)),
+  ADD COLUMN manual_only boolean NOT NULL DEFAULT false,
+  ADD COLUMN manual_until timestamptz,
+  ADD COLUMN manual_request_sha256 text CHECK (manual_request_sha256 ~ '^[0-9a-f]{64}$'),
+  ADD CHECK (num_nonnulls(manual_until, manual_request_sha256) IN (0, 2)),
+  ADD CHECK (manual_until IS NULL OR manual_only),
+  ADD COLUMN restore_review boolean NOT NULL DEFAULT false;
+CREATE INDEX job_restore_review ON vat_durable.job (binding_id, id) WHERE restore_review;
+CREATE TABLE vat_durable.operator_action (
+  id uuid PRIMARY KEY,
+  actor_id uuid NOT NULL,
+  evidence_id uuid NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('retry','reconcile','quarantine','compact','begin_restore','review_restore','complete_restore')),
+  binding_id uuid,
+  job_id uuid,
+  command_sha256 text NOT NULL CHECK (command_sha256 ~ '^[0-9a-f]{64}$'),
+  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  CHECK ((binding_id IS NULL) = (job_id IS NULL)),
+  FOREIGN KEY (binding_id, job_id) REFERENCES vat_durable.job (binding_id, id)
+);
+UPDATE vat_durable.schema_version SET version = 4, generation = gen_random_uuid()
+WHERE singleton AND version = 3;
 `;

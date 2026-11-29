@@ -68,3 +68,17 @@ contradictory context stop automatic delivery and retain any uncertainty. The ba
 no replay TTL. The integration corpus uses a synthetic continuation policy against a local
 peer. A normal application should treat `outcome_unknown` as requiring reconciliation. This candidate establishes local behavior. Hosted Gate B qualification, backup
 restore and compaction remain separately reviewed work.
+
+## Inspect and recover a durable job
+
+An adapter can expose the `DurableOperations` interface. The PostgreSQL reference adapter exposes
+it as `storage.operations`. Job status and bounded statistics contain only local job IDs, counters,
+timestamps, states and enumerated reasons. Keep operator actions behind the application's own
+role and binding checks. Use stable action IDs and opaque audit references. The SDK writes
+the action and its state change in one local transaction.
+
+Worker retry policy and strict context verification still apply. Permanent remote rejections
+require their cause to be understood before recovery. Unknown effects require a verified receipt
+or a reviewed, one-shot replay of the exact frozen request within its supported window.
+Manual recovery preserves the existing binding, request digest, revision, dependencies, original
+send history and remaining budget. See the reference adapter guide for operator and recovery steps.
