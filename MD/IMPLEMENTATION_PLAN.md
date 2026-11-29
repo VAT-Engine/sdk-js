@@ -1,6 +1,6 @@
 # VAT Engine SDK-JS — implementation plan
 
-**Status:** JS-00 through JS-07 verified · CORE-only Gate A accepted for `0.1.0-rc.3` · JS-08 accepted · JS-09 accepted · JS-10 accepted · JS-11 ready for review · 2026-11-29
+**Status:** JS-00 through JS-07 verified · CORE-only Gate A accepted for `0.1.0-rc.3` · JS-08 accepted · JS-09 accepted · JS-10 accepted · JS-11 accepted · JS-12 qualification in progress · 2026-11-29
 **Repository:** `VAT-Engine/sdk-js` · **Intended package:** `@vat-engine/sdk` (namespace pending)  
 **Requirements:** Approved Shared SDK Standard v1.0, reflected in the [public requirements extract](../contract/REQUIREMENTS.md) and the [pinned public contract](../contract/README.md).
 **Release model:** Independent Gate A for the direct HTTP client and Gate B for optional durable delivery, approved on 2026-11-28. Publication and hosted acceptance have separate evidence and authorization.
@@ -290,8 +290,16 @@ time and the same bounded sample as state counts. Empty and delivered-only sampl
 | `@vat-engine/durable-postgres` B | `0.1.0-alpha.2` | `6bdf0f9890ac580467d1799606ff38af1fe67a7a25ee58b453596bd6039c1b87` |
 | `@vat-engine/sdk` Direct | `0.1.0-rc.3` | `e0ecfacd050d6a31269756e704bcc60562f23c9f42a2656b86b4bb457c76ec38` |
 
-**Remaining acceptance:** Independent JS-11 review and later deployment-specific continuation
-qualification and hosted CORE pilot. If a restore loses required identity or attempt history,
+Independent implementation review and owner acceptance apply to
+`6aebf32d67d8f1457bca87fa0c9ac632ebc09903`. All 14 checks and both Codex reviews
+completed on that revision. The merge `885fb8c400a3e82601f71c4d976382abdeabffc0` retains tree
+`4878bdb57371e34f71794f2f527631bb53f86b42`. Merged-main Verify and CodeQL passed.
+All three JS-11 Todoist findings are closed with exact evidence.
+[Verify](https://github.com/VAT-Engine/sdk-js/actions/runs/46277643704) ·
+[CodeQL](https://github.com/VAT-Engine/sdk-js/actions/runs/46277643595) ·
+[Exact-head security review](https://github.com/VAT-Engine/sdk-js/pull/26#issuecomment-7257910457)
+
+**Remaining Gate B evidence:** Deployment-specific continuation and the hosted CORE pilot. If a restore loses required identity or attempt history,
 keep dispatch paused until authoritative recovery and independent review. Production recovery
 capacity and topology belong to the consuming application.
 [Operator procedures](../packages/durable-postgres/README.md#health-holds-and-recovery-actions) ·
@@ -302,9 +310,15 @@ capacity and topology belong to the consuming application.
 **Objective:** Qualify and review a Gate B release candidate.  
 **Dependencies:** JS-08 through JS-11, a representative pilot and hosted verified strict-context acceptance.
 
-- [ ] Full Gate B conformance, fault injection, local/remote lost acknowledgement, restart and upgrade, storage failure, concurrency, Source Profile change and controlled outage recovery.
-- [ ] Pilot in an isolated representative merchant integration; verify hosted account/environment isolation and key rotation, exact financial and report effects with authorized operational QA. Revoke temporary keys.
-- [ ] Publish accurate capability/support matrix and durable-delivery docs, storage/worker setup, outbox guidance, privacy/retention, recovery and upgrade policies; owner approves compatible version and publication.
+- [x] Map the Gate B criteria to exact accepted evidence, package identities and remaining hosted
+  controls. Reproduce the two opt-in archives and the accepted Direct digest in a clean build.
+- [ ] Qualify the standalone packed merchant application with controlled local outages and independent
+  consumer sign-off against both archive hashes.
+- [ ] Execute the proposed CORE-only DEVELOP matrix after separate authorization. Collect separate
+  strict-context dispatch, financial/reporting, async persistence and continuation evidence.
+- [ ] Obtain independent Gate B review and final owner acceptance. Publication is a separate action.
+
+[Requirement-to-evidence matrix and reproducible runner](GATE_B_QUALIFICATION.md)
 **Acceptance:** all Gate B standard criteria pass; no stable durable-delivery claims before acceptance. Record reference implementation findings for future PHP and Python plans.
 
 
@@ -325,8 +339,8 @@ Each checklist records scope and acceptance. Update this table after each milest
 | JS-08 | Accepted | `7e946b79c35825137fa1632f03b6d8c532fc2643` / [#23](https://github.com/VAT-Engine/sdk-js/pull/23) | Reviewed tree and merged-main checks verified. All three P2 design findings are closed. Runtime guarantees require milestone-specific tests. Destructive cleanup is deferred to JS-11. |
 | JS-09 | Accepted | `2e671f4476cc3a4f5d63de6f8a9b591920272968` / [#24](https://github.com/VAT-Engine/sdk-js/pull/24) | Reviewed tree, security review and merged-main checks verified. All three JS-09 findings closed. |
 | JS-10 | Accepted | `d7ba33cc92c1572fe26228714a32f2a5f52f63c0` / [#25](https://github.com/VAT-Engine/sdk-js/pull/25) | Reviewed tree, merged-main checks and all four closed findings verified. Hosted Gate B qualification remains pending. |
-| JS-11 | Ready for review | [Operations evidence](#js-11--failure-handling-upgrades-and-operations) | Local PostgreSQL and HTTPS evidence covers manual recovery, package upgrade, interrupted migration and restore. Independent review pending. |
-| JS-12 | Planned | — / — | Gate B acceptance, pilot and release authorization pending. |
+| JS-11 | Accepted | `885fb8c400a3e82601f71c4d976382abdeabffc0` / [#26](https://github.com/VAT-Engine/sdk-js/pull/26) | Reviewed tree, merged-main checks, exact alpha.2 archives and all three closed findings verified. |
+| JS-12 | Qualification preparation | [Gate B evidence](GATE_B_QUALIFICATION.md) | Hosted approval and independent consumer and Gate B acceptance remain pending. |
 
 The [PR #6 fixture follow-up](https://github.com/VAT-Engine/sdk-js/pull/6#discussion_r4726920232) verifies `400 missing_price_includes_vat` for both omitted and null amount-basis flags. The contract verifier and all seven tooling tests passed with the refreshed fixture digest.
 
