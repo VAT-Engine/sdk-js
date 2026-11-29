@@ -1,6 +1,6 @@
 # VAT Engine SDK-JS — implementation plan
 
-**Status:** JS-00 through JS-07 verified · CORE-only Gate A accepted for `0.1.0-rc.3` · JS-08 accepted · JS-09 in progress · 2026-11-29
+**Status:** JS-00 through JS-07 verified · CORE-only Gate A accepted for `0.1.0-rc.3` · JS-08 accepted · JS-09 ready for review · 2026-11-29
 **Repository:** `VAT-Engine/sdk-js` · **Intended package:** `@vat-engine/sdk` (namespace pending)  
 **Requirements:** Approved Shared SDK Standard v1.0, reflected in the [public requirements extract](../contract/REQUIREMENTS.md) and the [pinned public contract](../contract/README.md).
 **Release model:** Independent Gate A for the direct HTTP client and Gate B for optional durable delivery, approved on 2026-11-28. Publication and hosted acceptance have separate evidence and authorization.
@@ -152,10 +152,24 @@ The direction reviewed in [SDK PR #22](https://github.com/VAT-Engine/sdk-js/pull
 **Objective:** Provide durable storage and atomic normalized idempotent enqueue.  
 **Dependencies:** JS-08 approved adapter and job envelope decisions.
 
-- [ ] Persist before send; verified intended origin/context/environment plus non-secret credential reference; no raw keys in storage. Immutable versioned enqueue intent and final wire bytes/digest before first dispatch.
-- [ ] Atomic unique dedupe for normalized economic identity/revision within binding; equal intent returns same job ID/status, changed facts/dependency conflicts locally, higher revision ordered; keep receipts/tombstones through supported window. Capture known sale-time facts explicitly and document deferred Source Profile defaults.
-- [ ] Adapter transactions, capacity/storage failure, concurrent enqueue, lost local acknowledgement, restart recovery; transactional outbox integration example without claiming atomicity where unsupported.
-**Acceptance:** persistence proven across process restart, no duplicate jobs/sends in all specified local cases, no acceptance on storage failure.
+- [x] Persist before send; verified intended origin/context/environment plus non-secret credential reference; no raw keys in storage. Immutable versioned enqueue intent and final wire bytes/digest before first dispatch.
+- [x] Atomic unique dedupe for normalized economic identity/revision within binding; equal intent returns same job ID/status, changed facts/dependency conflicts locally, higher revision ordered; keep receipts/tombstones through supported window. Capture known sale-time facts explicitly and document deferred Source Profile defaults.
+- [x] Adapter transactions, capacity/storage failure, concurrent enqueue, lost local acknowledgement, restart recovery; transactional outbox integration example without claiming atomicity where unsupported.
+**Acceptance evidence:** Packed ESM, CommonJS and TypeScript consumers exercised both new packages
+against disposable application-owned PostgreSQL 18.7. The suite covers all 46 shared reference-field
+cases, exact int64 input and frozen sale fixture bytes, 24 simultaneous equivalent enqueues, conflict
+arbitration and family lock selection, rejected cross-binding and changed sale facts, capacity, shared
+transaction rollback, outbox relay recovery, schema rollback, synthetic lost COMMIT acknowledgements
+for commit and rollback, and job recovery across separate Node processes and an immediate database
+restart. It verifies replay of the unchanged local admission, zero Fetch calls, and corruption and
+unsupported-version rejection. Retained receipt, high-water and compaction reader tests use synthetic
+pre-existing records in the test-only database. The related writers and worker remain later milestones.
+
+The adapter limits retained capacity per binding and serializes admission on that binding. Separate
+bindings can admit independently. The Direct package reproduced the accepted RC.3 archive SHA-256
+`e0ecfacd050d6a31269756e704bcc60562f23c9f42a2656b86b4bb457c76ec38`. Both opt-in packages
+remain private npm candidates. Dispatch, automatic replay and destructive cleanup remain outside JS-09.
+[Reproducible PostgreSQL runner](../scripts/test-durable.sh) · [Outbox examples](../packages/durable-postgres/README.md)
 
 ### JS-10 — Worker, retries and dependencies
 
@@ -202,7 +216,7 @@ Each checklist records scope and acceptance. Update this table after each milest
 | JS-06 | Verified | `78b6ad245e132f147efe2b55acf6bb35b7694575` / [#13](https://github.com/VAT-Engine/sdk-js/pull/13) | The merged tree matches reviewed head `ef4349868234bdc456d0a9aed8997493af1e9091`. The approved six-runtime run passed 155 tests and the 34-file package check. Controlled HTTP verified cursor contracts, key changes, cancellation, exact export bytes, fixture digests and read-only HTTP 421 recovery. All seven contract tooling tests and merged-main [CI](https://github.com/VAT-Engine/sdk-js/actions/runs/46171871071) passed. |
 | JS-07 | Accepted | `0.1.0-rc.3` / [#20](https://github.com/VAT-Engine/sdk-js/pull/20) | Owner accepted CORE-only Gate A on 2026-11-29. The independently reviewed archive reproduced byte for byte from merged main. RC.1 and RC.2 retain their historical qualification records. [Final acceptance](GATE_A_EVIDENCE.md#final-owner-acceptance) |
 | JS-08 | Accepted | `7e946b79c35825137fa1632f03b6d8c532fc2643` / [#23](https://github.com/VAT-Engine/sdk-js/pull/23) | Reviewed tree and merged-main checks verified. All three P2 design findings are closed. Runtime guarantees require milestone-specific tests. Destructive cleanup is deferred to JS-11. |
-| JS-09 | In progress | — / — | Persistent adapter and restart/concurrency evidence pending. |
+| JS-09 | Ready for review | [Storage and enqueue evidence](#js-09--persistent-storage-and-idempotent-enqueue) | PostgreSQL 18.7 integration and isolated archived consumers verified locally. Owner review and PR checks are required before JS-10. |
 | JS-10 | Planned | — / — | Worker, dependency and lost-acknowledgement evidence pending. |
 | JS-11 | Planned | — / — | Failure handling, compatibility and recovery evidence pending. |
 | JS-12 | Planned | — / — | Gate B acceptance, pilot and release authorization pending. |
