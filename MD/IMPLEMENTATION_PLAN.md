@@ -1,6 +1,6 @@
 # VAT Engine SDK-JS — implementation plan
 
-**Status:** JS-00 through JS-07 verified · CORE-only Gate A accepted for `0.1.0-rc.3` · JS-08 accepted · JS-09 ready for review · 2026-11-29
+**Status:** JS-00 through JS-07 verified · CORE-only Gate A accepted for `0.1.0-rc.3` · JS-08 accepted · JS-09 accepted · JS-10 in progress · 2026-11-29
 **Repository:** `VAT-Engine/sdk-js` · **Intended package:** `@vat-engine/sdk` (namespace pending)  
 **Requirements:** Approved Shared SDK Standard v1.0, reflected in the [public requirements extract](../contract/REQUIREMENTS.md) and the [pinned public contract](../contract/README.md).
 **Release model:** Independent Gate A for the direct HTTP client and Gate B for optional durable delivery, approved on 2026-11-28. Publication and hosted acceptance have separate evidence and authorization.
@@ -171,7 +171,14 @@ Go-whitespace, invalid and explicit country values. A synthetic Source Profile c
 enqueue eligibility and exact intent bytes unchanged. It also verifies rejected compacted or inconsistent
 sale anchors and caller-owned lock and statement timeout failures without losing earlier application
 work. The adapter requires caller limits at most 5s per lock wait and 15s per statement and keeps
-caller settings intact. The corrected implementation awaits independent review.
+caller settings intact. Independent review accepted `d211851bfacede69ee32261203a66c388344521f`
+with 14 passing PR checks and 15 PostgreSQL integration tests on each supported Node major.
+The [final Codex Security Review](https://github.com/VAT-Engine/sdk-js/pull/24#issuecomment-7256232332)
+found no issues on that revision. The merge `2e671f4476cc3a4f5d63de6f8a9b591920272968`
+has the reviewed tree `5dbac74ba753b74a8742ec137c596017978510b8`. Merged-main
+[Verify](https://github.com/VAT-Engine/sdk-js/actions/runs/46265334731) and
+[CodeQL](https://github.com/VAT-Engine/sdk-js/actions/runs/46265334708) passed. The three JS-09
+findings were closed with review and regression evidence.
 
 The adapter limits retained capacity per binding and serializes admission on that binding. Separate
 bindings can admit independently. The Direct package reproduced the accepted RC.3 archive SHA-256
@@ -224,8 +231,8 @@ Each checklist records scope and acceptance. Update this table after each milest
 | JS-06 | Verified | `78b6ad245e132f147efe2b55acf6bb35b7694575` / [#13](https://github.com/VAT-Engine/sdk-js/pull/13) | The merged tree matches reviewed head `ef4349868234bdc456d0a9aed8997493af1e9091`. The approved six-runtime run passed 155 tests and the 34-file package check. Controlled HTTP verified cursor contracts, key changes, cancellation, exact export bytes, fixture digests and read-only HTTP 421 recovery. All seven contract tooling tests and merged-main [CI](https://github.com/VAT-Engine/sdk-js/actions/runs/46171871071) passed. |
 | JS-07 | Accepted | `0.1.0-rc.3` / [#20](https://github.com/VAT-Engine/sdk-js/pull/20) | Owner accepted CORE-only Gate A on 2026-11-29. The independently reviewed archive reproduced byte for byte from merged main. RC.1 and RC.2 retain their historical qualification records. [Final acceptance](GATE_A_EVIDENCE.md#final-owner-acceptance) |
 | JS-08 | Accepted | `7e946b79c35825137fa1632f03b6d8c532fc2643` / [#23](https://github.com/VAT-Engine/sdk-js/pull/23) | Reviewed tree and merged-main checks verified. All three P2 design findings are closed. Runtime guarantees require milestone-specific tests. Destructive cleanup is deferred to JS-11. |
-| JS-09 | Follow-up ready for review | [#24](https://github.com/VAT-Engine/sdk-js/pull/24) · [Storage and enqueue evidence](#js-09--persistent-storage-and-idempotent-enqueue) | Historical fact, compacted record and transaction timeout regressions verified on PostgreSQL 18.7. Independent review of the corrected implementation is required before JS-10. |
-| JS-10 | Planned | — / — | Worker, dependency and lost-acknowledgement evidence pending. |
+| JS-09 | Accepted | `2e671f4476cc3a4f5d63de6f8a9b591920272968` / [#24](https://github.com/VAT-Engine/sdk-js/pull/24) | Reviewed tree, security review and merged-main checks verified. All three JS-09 findings closed. |
+| JS-10 | In progress | — / — | Worker, dependency and lost-acknowledgement evidence pending. |
 | JS-11 | Planned | — / — | Failure handling, compatibility and recovery evidence pending. |
 | JS-12 | Planned | — / — | Gate B acceptance, pilot and release authorization pending. |
 
