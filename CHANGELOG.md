@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased documentation
+
+- Document the qualified Direct and durable scope, archive installation, all 55 CORE methods, and operational workflows. Documentation inside a new package archive changes its digest. The accepted archives retain their original digests.
+
 ## 0.1.0-rc.3
 
 - Synchronize the positive signed int64 path parameter for immutable Union OSS exports. A locked export record's `bigint` ID can be passed directly to the download method. Unsafe number inputs are rejected before dispatch.
@@ -10,7 +14,7 @@
 
 ## 0.1.0-rc.1
 
-Unpublished Gate A review candidate for direct HTTP use. Hosted strict-context acceptance and contract reconfirmation remain pending.
+Historical unpublished Direct candidate. At that revision, hosted strict-context acceptance and contract reconfirmation were pending.
 
 - Add typed server-side methods for the 55 operations in the pinned public CORE contract.
 - Preserve declared signed 64-bit integers as bigint, decimal strings as strings and original export bytes.
@@ -18,4 +22,4 @@ Unpublished Gate A review candidate for direct HTTP use. Hosted strict-context a
 - Add cursor iterators, download integrity checks and server-side usage guidance.
 - Support Node.js 22.13+, 24.x and 26.x through a synchronous ESM entry point that supports import and require.
 
-Durable delivery is unavailable in this package.
+Separate opt-in durable packages were qualified later.

@@ -2,7 +2,8 @@
 
 `@vat-engine/durable` is an opt-in server-side enqueue API for CORE committed supplies. It uses a
 storage adapter supplied by the application. `@vat-engine/durable-postgres` is the PostgreSQL 18
-reference adapter. This candidate provides persistent enqueue and an explicitly started worker.
+reference adapter. Gate B accepted the exact unpublished alpha.2 archives for CORE committed
+supplies and corrections. [Installation and archive identities](https://github.com/VAT-Engine/sdk-js/blob/main/MD/GUIDE.md)
 Keep using the independent Direct SDK for immediate requests.
 
 Enroll a binding using a destination and context identity verified by a trusted operator. Give the
@@ -66,8 +67,9 @@ after a lost response, the pinned transient HTTP 503 response, or a malformed ex
 only within the reviewed policy. Permanent or undocumented HTTP outcomes, redirects and
 contradictory context stop automatic delivery and retain any uncertainty. The backend provides
 no replay TTL. The integration corpus uses a synthetic continuation policy against a local
-peer. A normal application should treat `outcome_unknown` as requiring reconciliation. This candidate establishes local behavior. Hosted Gate B qualification, backup
-restore and compaction remain separately reviewed work.
+peer. A normal application should treat `outcome_unknown` as requiring reconciliation. Gate B qualified an explicitly authorized, independently verified one-shot manual replay in
+the scoped hosted pilot. Keep automatic ambiguous continuation disabled by default. See
+[qualification and limits](https://github.com/VAT-Engine/sdk-js/blob/main/MD/GATE_B_QUALIFICATION.md) and the [adapter guide](https://github.com/VAT-Engine/sdk-js/blob/main/packages/durable-postgres/README.md).
 
 ## Inspect and recover a durable job
 
@@ -82,3 +84,5 @@ require their cause to be understood before recovery. Unknown effects require a 
 or a reviewed, one-shot replay of the exact frozen request within its supported window.
 Manual recovery preserves the existing binding, request digest, revision, dependencies, original
 send history and remaining budget. See the reference adapter guide for operator and recovery steps.
+
+[Durable sale and dependent correction example](https://github.com/VAT-Engine/sdk-js/blob/main/MD/WORKFLOWS.md#durable-sale-and-partial-refund)

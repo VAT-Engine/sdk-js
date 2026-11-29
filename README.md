@@ -1,30 +1,34 @@
-# Official VAT Engine SDK for TypeScript and JavaScript. Integrate EU VAT calculations, reporting, and compliance workflows into server-side applications.
+# VAT Engine SDK for JavaScript and TypeScript
 
-Version `0.1.0-rc.3` is an unpublished Gate A review candidate for server-side direct HTTP use. Independent application acceptance and final owner approval remain pending. Durable delivery is unavailable. [Implementation plan](https://github.com/VAT-Engine/sdk-js/blob/main/MD/IMPLEMENTATION_PLAN.md) · [Changelog](CHANGELOG.md)
+Use the Direct SDK for server-side public CORE API calls. Gate A accepted the exact
+`@vat-engine/sdk@0.1.0-rc.3` archive. Gate B separately accepted opt-in durable delivery for CORE
+committed supplies and corrections using the exact `0.1.0-alpha.2` durable and PostgreSQL adapter
+archives. The packages remain unpublished.
 
-## Install the local candidate
+[Installation and configuration](https://github.com/VAT-Engine/sdk-js/blob/main/MD/GUIDE.md) · [CORE method reference](https://github.com/VAT-Engine/sdk-js/blob/main/MD/API_REFERENCE.md) ·
+[Business workflows](https://github.com/VAT-Engine/sdk-js/blob/main/MD/WORKFLOWS.md) · [Troubleshooting](https://github.com/VAT-Engine/sdk-js/blob/main/MD/TROUBLESHOOTING.md) ·
+[Durable Delivery](https://github.com/VAT-Engine/sdk-js/blob/main/packages/durable/README.md) · [Changelog](CHANGELOG.md)
 
-From the public SDK checkout, build and create an npm archive. Install that archive in a separate application.
+## Install the qualified archive
 
-```sh
-npm ci --ignore-scripts --no-audit --no-fund
-npm run build
-npm pack --ignore-scripts
-```
+From a separate application, install a copy of the qualified archive.
 
 ```sh
 npm install --ignore-scripts /path/to/vat-engine-sdk-0.1.0-rc.3.tgz
 ```
 
+See [Gate A evidence](https://github.com/VAT-Engine/sdk-js/blob/main/MD/GATE_A_EVIDENCE.md) for its SHA-256. Repacking this checkout after
+documentation edits can change the archive's bytes. Qualify each new archive separately.
+
 ## Support matrix
 
-| Capability | Candidate support |
+| Capability | Qualified support |
 | --- | --- |
 | Runtime | Server-side Node.js 22.13+ on the 22.x line, Node.js 24.x and Node.js 26.x |
 | Module loading | Named ESM imports and synchronous `require()` through the root entry |
 | TypeScript | Bundled declarations verified with TypeScript 5.9.3 in `NodeNext` |
 | API | 55 operations in the pinned public CORE contract |
-| Strict context | Opt-in candidate feature with local evidence. Hosted acceptance pending. |
+| Strict context | Opt-in strict context with qualified local and scoped hosted CORE evidence. |
 
 ## Quickstart
 
@@ -46,9 +50,9 @@ Keep secret keys in a trusted server process. Share the HTTP status and stable S
 
 ## Financial precision
 
-The local package exposes `toInt64(value)`, which returns a `bigint` from a signed 64-bit `bigint` or safe integer `number`. Pass larger inputs as `bigint` literals to retain every digit. Node.js 22.13+, 24.x and 26.x support the same entry point with either `import` or `require()`.
+The package exposes `toInt64(value)`, which returns a `bigint` from a signed 64-bit `bigint` or safe integer `number`. Pass larger inputs as `bigint` literals to retain every digit. Node.js 22.13+, 24.x and 26.x support the same entry point with either `import` or `require()`.
 
-Preserve string amounts and decimal fields as strings when documented. The SDK preserves omitted fields, explicit `null` and `false`. For application JSON that contains a `bigint`, convert it to a decimal string at your application boundary, with a schema that expressly accepts strings. The SDK encodes declared API int64 fields as JSON numbers on the wire.
+Preserve string amounts and decimal fields as strings when documented. The SDK preserves omitted fields, explicit `null` and `false`. For application JSON that contains a `bigint`, convert it to a decimal string at your application boundary, with a schema that expressly accepts strings. The SDK encodes declared API int64 fields as JSON numbers on the wire. [Precision and correction examples](https://github.com/VAT-Engine/sdk-js/blob/main/MD/WORKFLOWS.md#financial-precision)
 
 ## HTTP transport
 
@@ -61,7 +65,7 @@ const health = await transport.request("GET /health");
 
 The transport accepts exact method and path templates from the pinned CORE contract. It defaults to `https://api.vat-engine.app` and accepts an explicitly configured HTTPS deployment, including a base path. For local HTTP tests, pass `allowInsecureLoopback: true` and use `127.0.0.1` or `[::1]`. Use server-side configuration for `apiKey`. It is attached only to operations that declare API-key authentication. The low-level transport invokes Fetch once per SDK call and blocks HTTP redirects.
 
-`timeoutMs` covers the Fetch invocation through the response body. `deadlineMs` covers the whole call, including request preparation. Both default to 30 seconds, and a request may pass an `AbortSignal`. The response is buffered up to `maxResponseBytes`, which defaults to 16 MiB after HTTP decompression. Binary and CSV artifacts return a `Uint8Array` in the `bytes` result. Treat server-provided filenames as data and choose the local destination yourself.
+`timeoutMs` covers the Fetch invocation through the response body. `deadlineMs` covers the whole call, including request preparation. Both default to 30 seconds, and a request may pass an `AbortSignal`. Set `maxResponseBytes` as a constructor option on `createVatClient()` or `createHttpTransport()`. The limit applies after HTTP decompression and accepts positive integer byte counts up to 128 MiB. The default is 16 MiB.
 
 `VatTransportError` exposes a stable `kind` and the received HTTP status when available. Call `getServerError()` or `getResponseMetadata()` when the application needs the server-provided fields. These fields may contain sensitive information. The error message, stack, inspection and JSON serialization omit them. An injected Fetch implementation must honor manual redirects and maintain TLS verification.
 
@@ -69,7 +73,7 @@ The transport accepts exact method and path templates from the pinned CORE contr
 
 Use `createVatClient()` for the context-aware client. `getAuthContext()` explicitly reads the authenticated context. Ordinary mode leaves scope, environment and assertion decisions to the API. A valid key for an unintended account can still authorize writes in ordinary mode.
 
-To opt in to strict context protection, supply `strictContext: { baseUrl, contextId, environment }` from independent, trusted enrollment. The binding includes the exact deployment base path. Supply the candidate API key separately. The SDK checks the candidate with the context endpoint before each protected dispatch, compares its context, environment and scope, then sends the trusted assertion with the operation. A failed preflight sends zero business requests. The separate assertion is evaluated by the API when it receives a request. Strict behavior and assertion precedence have local evidence only. Authenticated hosted acceptance is required before claiming hosted readiness.
+To opt in to strict context protection, supply `strictContext: { baseUrl, contextId, environment }` from independent, trusted enrollment. The binding includes the exact deployment base path. Supply the candidate API key separately. The SDK checks the candidate with the context endpoint before each protected dispatch, compares its context, environment and scope, then supplies `X-VAT-Expected-Context` automatically. Leave that header out of call options in strict mode. A failed preflight sends zero business requests. The separate assertion is evaluated by the API when it receives a request. The accepted Gate A evidence records SDK-side zero dispatch and backend-side zero business effects independently for the tested CORE scenarios.
 
 `rotateApiKey()` selects a candidate for subsequent calls. Strict mode verifies that candidate before protected use. In-flight calls keep their original key, destination, semantic headers and exact body bytes. `revokeApiKey()` cancels active local use of current and previous keys and clears the current key. Server-side revocation is a separate action.
 
@@ -120,17 +124,22 @@ For transactions, an omitted or null `next_cursor` ends the scan. Supplies requi
 
 ## Export downloads
 
-```js
-import { prepareDownload } from "@vat-engine/sdk";
+Use your server-side `apiKey` to configure a client for downloads.
 
-const csv = await client.transactions.export({
+```ts
+import { createVatClient, prepareDownload } from "@vat-engine/sdk";
+
+const exportClient = createVatClient({ apiKey, maxResponseBytes: 8 * 1024 * 1024 });
+const csv = await exportClient.transactions.export({
   query: { from: "2026-01-01", to: "2026-01-31" },
+  deadlineMs: 30_000,
 });
+const csvData: Uint8Array = csv.data;
 const { bytes, filename, sha256Hex } = await prepareDownload(csv);
 // Send or store the bytes in an application-controlled destination.
 ```
 
-Pass the original SDK response to `prepareDownload`. It returns the exact artifact bytes even for structured JSON exports with typed `data`. The helper returns a SHA-256 digest and byte size for every download. To verify an immutable locked artifact, use the digest and size from the matching export record.
+Binary and CSV responses expose `kind: "bytes"` and `data: Uint8Array`. Pass the original SDK response to `prepareDownload()` to obtain the prepared download's `bytes`, including the original bytes of structured JSON exports. The helper returns a SHA-256 digest and byte size for every download. Treat the filename as a suggestion and choose the local destination yourself. To verify an immutable locked artifact, use the digest and size from the matching export record.
 
 ```js
 const response = await client.reports.downloadLockedUnionOssExport({ path: { exportID: record.id } });
@@ -164,4 +173,4 @@ npm test
 npm run check:pack
 ```
 
-`npm run generate` rebuilds the internal TypeScript models and numeric conversion metadata from the pinned public OpenAPI. The pack check compares a clean compilation, verifies the archive allowlist and tests JavaScript and TypeScript consumers against a local tarball.
+`npm run generate` rebuilds the TypeScript models, numeric conversion metadata, CORE method reference and its TypeScript examples from the pinned public OpenAPI. The pack check compares a clean compilation, verifies the archive allowlist and tests JavaScript and TypeScript consumers against a local tarball.

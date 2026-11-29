@@ -7,10 +7,12 @@ import { test } from "node:test";
 import { URL } from "node:url";
 import { parse } from "yaml";
 import { createHttpTransport, createVatClient, prepareDownload, UnknownOutcomeError, VatTransportError } from "../dist/index.js";
+import { readCoreExamples } from "../scripts/render-api-reference.mjs";
 import { decodeRequestJson } from "../dist/exact-json.js";
 
 const root = new URL("../contract/", import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), "utf8");
+const docsExamples = readCoreExamples(readFileSync(new URL("../examples/core-inputs.json", import.meta.url), "utf8"));
 const { methods } = JSON.parse(read("js-methods.json"));
 const { operations } = JSON.parse(read("operations.json"));
 const { cases, supplyReferenceCases } = JSON.parse(read("fixtures/cases.json"));
@@ -162,6 +164,23 @@ test("all pinned CORE methods dispatch exact request shapes, success media and d
       const entry = operations[operation];
       const description = spec.paths[path][verb.toLowerCase()];
       const call = client[module][method];
+      const docsOptions = docsExamples[operation];
+      assert(docsOptions, `Missing documented example for ${operation}`);
+      const [docsStatus, docsResponse] = Object.entries(entry.responses).find(([status]) => status.startsWith("2"));
+      const docsMedia = Object.keys(docsResponse.media).find((media) =>
+        docsOptions.query?.format === "csv" ? media.startsWith("text/csv") : media === json
+      ) ?? Object.keys(docsResponse.media)[0];
+      const docsMode = docsResponse.media[docsMedia];
+      const docsData = docsMode === "json"
+        ? specimen(resolve(description.responses[docsStatus]).content[docsMedia].schema)
+        : new Uint8Array([0xef, 0xbb, 0xbf, 0x30, 0x0d, 0x0a]);
+      next = { status: Number(docsStatus), body: docsMode === "json" ? wireJson(docsData) : docsData,
+        headers: { "Content-Type": docsMedia, "X-Request-ID": "docs-fixture-correlation" } };
+      const docsResult = await call(docsOptions);
+      assert.equal(docsResult.kind, docsMode);
+      assert.deepEqual(docsResult.data, docsData);
+      assert.equal(docsResult.metadata.requestId, "docs-fixture-correlation");
+      expectWire(operation, entry, docsOptions, calls.at(-1));
       for (const [status, response] of Object.entries(entry.responses)) {
         const options = requestOptions(operation, entry);
         if (status.startsWith("2")) {

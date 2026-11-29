@@ -7,6 +7,7 @@ import { URL } from "node:url";
 import openapiTS, { astToString } from "openapi-typescript";
 import ts from "typescript";
 import { parse } from "yaml";
+import { readCoreExamples, renderApiReference } from "./render-api-reference.mjs";
 
 const check = process.argv[2] === "--check";
 const relative = (path) => new URL(path, import.meta.url);
@@ -264,22 +265,8 @@ const exportMethods = generatedOperations
   .filter((operation) => Object.values(operations[operation].responses).some((response) => response.attachment))
   .map((operation) => JSON.stringify(mapping.methods[operation])).sort();
 assert(exportMethods.length > 0);
-const authLabels = { anonymous: "Anonymous", api_key: "API key", claim_token: "Registration token" };
-const apiReference = [
-  "# CORE method reference",
-  "",
-  "Generated from the pinned public CORE contract and the JS method map. Run `npm run generate` after an approved change.",
-  "",
-  "Methods accept the documented `path`, `query`, `headers` and `body` groups. Use `ApiInput<\"module.method\">` and `ApiResult<\"module.method\">` to reference the TypeScript types. The API enforces scopes and data environments. The operation catalog lists the exact parameters, accepted scopes, effects, supported media and errors. [OpenAPI](../contract/openapi.yaml) · [Operation catalog](../contract/operations.json)",
-  "",
-  "| SDK method | HTTP operation | Authentication |",
-  "| --- | --- | --- |",
-  ...orderedGroups.flatMap(([group, entries]) => entries.map(({ member, operation }) =>
-    "| `" + group + "." + member + "` | `" + operation + "` | " + authLabels[operations[operation].authentication] + " |")),
-  "",
-  "Cursor helpers and attachment preparation are documented with runnable call patterns. [Pagination](../README.md#cursor-pagination) · [Downloads](../README.md#export-downloads)",
-  "",
-].join("\n");
+const examples = readCoreExamples(readFileSync(relative("../examples/core-inputs.json"), "utf8"));
+const { reference, exampleModule } = renderApiReference({ spec, dereference, catalog, groups: orderedGroups, examples });
 const files = {
   "src/generated/operations.ts": banner + astToString(operationsAst),
   "src/generated/wire.ts": banner + 'import type { OperationShape, WireShape } from "../wire-schema.js";\n\n' +
@@ -291,7 +278,8 @@ const files = {
     `export type ExportMethodName =\n  ${exportMethods.join(" |\n  ")};\n\n` +
     `export interface ApiModules {\n${moduleTypes}\n}\n\n` +
     `export function createApiModules(dispatch: CoreDispatch): ApiModules {\n  return {\n${moduleBindings}\n  };\n}\n`,
-  "MD/API_REFERENCE.md": apiReference,
+  "MD/API_REFERENCE.md": reference,
+  "examples/core-methods.mts": exampleModule,
 };
 for (const [name, contents] of Object.entries(files)) {
   const path = relative(`../${name}`);
