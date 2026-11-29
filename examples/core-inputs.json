@@ -1,0 +1,340 @@
+{
+  "GET /health": {},
+  "GET /ready": {},
+  "GET /v1/auth/context": {},
+  "GET /v1/classification-codes/{scheme}/{code}": {
+    "path": {
+      "code": "49019900",
+      "scheme": "cn"
+    }
+  },
+  "GET /v1/compliance/threshold-status": {},
+  "GET /v1/information/customer-vat/article59c": {
+    "query": {
+      "year": 2026
+    }
+  },
+  "GET /v1/information/customer-vat/attention": {},
+  "GET /v1/information/customer-vat/events": {
+    "query": {
+      "limit": 5,
+      "pending_only": false
+    }
+  },
+  "GET /v1/information/customer-vat/ioss": {
+    "query": {
+      "format": "json",
+      "period": "2026-01"
+    }
+  },
+  "GET /v1/information/customer-vat/oss": {
+    "query": {
+      "format": "json",
+      "period": "2026-Q1"
+    }
+  },
+  "GET /v1/information/customer-vat/rules": {},
+  "GET /v1/information/vat": {
+    "query": {
+      "code": "49019900",
+      "country": "DE",
+      "date": "2026-01-02",
+      "scheme": "cn"
+    }
+  },
+  "GET /v1/reports/country-vat-breakdown": {
+    "query": {
+      "period": "2026-Q1"
+    }
+  },
+  "GET /v1/reports/country-vat-breakdown/export": {
+    "query": {
+      "format": "csv",
+      "period": "2026-Q1"
+    }
+  },
+  "GET /v1/reports/filing-prep": {
+    "query": {
+      "period": "2026-Q1"
+    }
+  },
+  "GET /v1/reports/locked-return-periods/union-oss": {},
+  "GET /v1/reports/locked-return-periods/union-oss/exports/{exportID}": {
+    "path": {
+      "exportID": 9007199254740993
+    }
+  },
+  "GET /v1/reports/multi-jurisdiction": {
+    "query": {
+      "period": "2026-Q1"
+    }
+  },
+  "GET /v1/reports/oss-accountant-report": {
+    "query": {
+      "period": "2026-Q1"
+    }
+  },
+  "GET /v1/reports/oss-quarterly-summary": {
+    "query": {
+      "period": "2026-Q1"
+    }
+  },
+  "GET /v1/reports/oss-quarterly-summary/export": {
+    "query": {
+      "format": "csv",
+      "period": "2026-Q1"
+    }
+  },
+  "GET /v1/sources": {},
+  "GET /v1/sources/unknown": {
+    "query": {
+      "limit": 10
+    }
+  },
+  "GET /v1/supplies": {
+    "query": {
+      "limit": 5,
+      "order_id": "example-order-01"
+    }
+  },
+  "GET /v1/supplies/{id}": {
+    "path": {
+      "id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  "GET /v1/tax-classes": {
+    "query": {
+      "country": "DE",
+      "q": "book"
+    }
+  },
+  "GET /v1/tax-classes/{id}": {
+    "path": {
+      "id": "standard"
+    },
+    "query": {
+      "country": "DE"
+    }
+  },
+  "GET /v1/tax-registrations": {},
+  "GET /v1/transactions": {
+    "query": {
+      "country": "DE",
+      "limit": 5
+    }
+  },
+  "GET /v1/transactions/aggregated": {
+    "query": {
+      "from": "2026-01-01",
+      "to": "2026-01-31"
+    }
+  },
+  "GET /v1/transactions/export": {
+    "query": {
+      "from": "2026-01-01",
+      "to": "2026-01-31"
+    }
+  },
+  "GET /v1/transactions/{id}": {
+    "path": {
+      "id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  "GET /v1/vat/rates": {
+    "query": {
+      "country": "DE",
+      "tax_class_id": "standard"
+    }
+  },
+  "GET /v1/vat/sme-thresholds": {
+    "query": {
+      "country": "PL"
+    }
+  },
+  "GET /v1/vat/thresholds": {
+    "query": {
+      "country": "DE",
+      "date": "2026-01-02"
+    }
+  },
+  "PATCH /v1/sources/{id}": {
+    "body": {
+      "display_name": "Example client (updated)",
+      "aliases": [
+        "example-test"
+      ]
+    },
+    "path": {
+      "id": 1
+    }
+  },
+  "PATCH /v1/tax-registrations/{id}": {
+    "body": {
+      "status": "pending"
+    },
+    "path": {
+      "id": 1
+    }
+  },
+  "POST /agent/auth": {
+    "body": {
+      "type": "anonymous",
+      "requested_credential_type": "api_key",
+      "agent_name": "Example client",
+      "account_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  "POST /agent/auth/claim": {
+    "body": {
+      "claim_token": "REPLACE_WITH_APPROVED_CLAIM_TOKEN"
+    }
+  },
+  "POST /v1/information/customer-vat/classification": {
+    "body": {
+      "scheme": "cn",
+      "code": "49019900",
+      "event_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  "POST /v1/information/customer-vat/oss-context": {
+    "body": {
+      "establishment_country": "DE",
+      "sole_establishment": true,
+      "coverage_through": "2026-03-31",
+      "previous_year_complete": false,
+      "revision": 0,
+      "source_coverage_declared": true
+    }
+  },
+  "POST /v1/information/customer-vat/provisional-rate": {
+    "body": {
+      "expected_revision": 0,
+      "rate_bps": 1900,
+      "reason": "Synthetic provisional-rate test",
+      "event_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  "POST /v1/information/customer-vat/reprocess": {
+    "body": {
+      "event_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  "POST /v1/information/customer-vat/retire": {
+    "body": {
+      "expected_revision": 1,
+      "rule_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  "POST /v1/information/customer-vat/select": {
+    "body": {
+      "confirmed_conditions": true,
+      "circumstances": {
+        "intended_use": "synthetic example"
+      },
+      "event_id": "00000000-0000-4000-8000-000000000001",
+      "option_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected_revision": 0
+    }
+  },
+  "POST /v1/information/tax-class/resolve": {
+    "body": {
+      "country": "DE",
+      "scheme": "cn",
+      "code": "49019900",
+      "date": "2026-01-02"
+    }
+  },
+  "POST /v1/information/vat/calculate": {
+    "body": {
+      "amount_minor": 10000,
+      "currency": "EUR",
+      "price_includes_vat": false,
+      "option_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "query": {
+        "country": "DE",
+        "scheme": "cn",
+        "code": "49019900",
+        "date": "2026-01-02"
+      }
+    }
+  },
+  "POST /v1/reports/locked-return-periods/union-oss": {
+    "query": {
+      "period": "2026-Q1"
+    }
+  },
+  "POST /v1/reports/locked-return-periods/union-oss/filed": {
+    "query": {
+      "period": "2026-Q1"
+    }
+  },
+  "POST /v1/sources": {
+    "body": {
+      "source_key": "sdk-example",
+      "display_name": "Example client synthetic",
+      "channel_type": "test",
+      "default_currency": "EUR",
+      "active": true,
+      "marketplace_deemed_supplier": false
+    }
+  },
+  "POST /v1/supplies": {
+    "body": {
+      "source_profile_id": "1",
+      "event": {
+        "external_order_id": "example-order-01",
+        "external_line_id": "line-1",
+        "event_type": "sale",
+        "event_version": 1,
+        "supply_date": "2026-01-02",
+        "supply_kind": "service",
+        "customer_type": "b2c",
+        "currency": "EUR",
+        "currency_scale": 2,
+        "taxable_amount_minor": 10000,
+        "source_vat_amount_minor": 550,
+        "gross_amount_minor": 10550,
+        "prices_include_tax": false,
+        "supplier_establishment_country": "DE",
+        "dispatch_country": "DE"
+      }
+    }
+  },
+  "POST /v1/tax-registrations": {
+    "body": {
+      "scheme_type": "union_oss",
+      "registration_identifier": "DE999999999",
+      "member_state_identification": "DE",
+      "effective_from": "2026-01-01",
+      "status": "pending"
+    }
+  },
+  "POST /v1/vat/calculate": {
+    "body": {
+      "country": "DE",
+      "currency": "EUR",
+      "tax_class_id": "standard",
+      "gross_amount_minor": 10000,
+      "price_includes_vat": false,
+      "transaction_date": "2026-01-02"
+    },
+    "headers": {
+      "Idempotency-Key": "example-calc-01",
+      "X-Source-ID": "sdk-example"
+    }
+  },
+  "POST /v1/vat/sme-eligibility": {
+    "body": {
+      "country": "PL",
+      "annual_turnover_nac": 0,
+      "currency": "PLN",
+      "reference_date": "2026-01-02"
+    }
+  },
+  "POST /v1/vat/threshold-check": {
+    "body": {
+      "threshold_type": "ioss",
+      "amount_minor": 14999
+    }
+  }
+}

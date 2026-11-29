@@ -1,5 +1,9 @@
 # VAT Engine Durable PostgreSQL adapter
 
+The qualified reference adapter is the unpublished `0.1.0-alpha.2` archive. Install it with the
+matching durable package and an application-owned PostgreSQL 18 pool.
+[Setup](https://github.com/VAT-Engine/sdk-js/blob/main/MD/GUIDE.md) · [Gate B qualification](https://github.com/VAT-Engine/sdk-js/blob/main/MD/GATE_B_QUALIFICATION.md)
+
 Run the explicit `await storage.migrate()` with the consuming application's migration role against
 an application-owned PostgreSQL 18 database. Schema `vat_durable` version 5 requires UTF-8, a single
 authoritative primary, logged tables, `fsync=on`, `full_page_writes=on` and
