@@ -41,3 +41,7 @@ Verification recomputes the manifest and catalog, resolves local OpenAPI referen
 4. Copy the reviewed neutral bundle into the SDK, removing obsolete bundle files as part of the reviewed diff. Update the separate SDK method map and run offline verification. Each SDK adopts and releases the bundle through its own PR. Keep private source and provenance in the upstream review record.
 
 The neutral bundle and tooling can be used by PHP and Python without a JS package install. Generation of SDK language types and the Node.js package toolchain are JS-02 work.
+
+## Durable delivery proposal
+
+The [shared JS-08 fixture corpus](durable/v1/README.md) is versioned separately and pinned to the CORE contract. It adds static intent, freeze and fault checks to the offline test job.

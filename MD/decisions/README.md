@@ -5,4 +5,7 @@ Record proposed and accepted language-specific decisions here, with status, rati
 - [JS-02 Node.js package foundation](0001-node-package-foundation.md) · Accepted
 - [JS-05 public CORE modules](0002-core-api-interface.md) · Finalized for implementation review
 
-Strict-context defaults, queue packaging, storage and retry schedules remain open in their relevant milestones.
+- [JS-08 durable delivery storage and worker boundary](0003-durable-delivery-storage.md) · Proposed
+- [JS-08 committed supply intent, replay and recovery](0004-durable-supply-intent-and-dispatch.md) · Proposed
+
+The JS-08 proposals and [shared durable fixtures](../../contract/durable/v1/README.md) await owner review.

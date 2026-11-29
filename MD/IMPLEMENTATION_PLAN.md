@@ -1,6 +1,6 @@
 # VAT Engine SDK-JS — implementation plan
 
-**Status:** JS-00 through JS-07 verified · CORE-only Gate A accepted for `0.1.0-rc.3` · 2026-11-29
+**Status:** JS-00 through JS-07 verified · CORE-only Gate A accepted for `0.1.0-rc.3` · JS-08 ready for review · 2026-11-29
 **Repository:** `VAT-Engine/sdk-js` · **Intended package:** `@vat-engine/sdk` (namespace pending)  
 **Requirements:** Approved Shared SDK Standard v1.0, reflected in the [public requirements extract](../contract/REQUIREMENTS.md) and the [pinned public contract](../contract/README.md).
 **Release model:** Independent Gate A for the direct HTTP client and Gate B for optional durable delivery, approved on 2026-11-28. Publication and hosted acceptance have separate evidence and authorization.
@@ -143,6 +143,8 @@ The owner approved the CORE-only positive hosted control on 2026-11-29. The inte
 
 - [ ] Review approved Gate B scope, storage adapter choice and packaging, schema/record format, identity and deduplication/receipt retention, leases and concurrency, retry schedule/horizon, dependency ordering, upgrades and rollback. Choose one durable reference adapter; keep core client independent of storage.
 - [ ] Prepare common conformance/fault fixtures before implementation, including offline enqueue, backend-compatible Unicode whitespace, NUL and malformed UTF-8 rejection, empty/optional reference rules, 160/161 ASCII, 80/81 é, 40/41 four-byte values, and 160 ASCII with surrounding spaces. Normalize before generated schema validation if used; verify at public method entry. Track public byte-limit documentation as a separate contract follow-up and preserve current API acceptance.
+The [storage ADR](decisions/0003-durable-delivery-storage.md) recommends application-owned PostgreSQL 18 as the first reference adapter. The [supply ADR](decisions/0004-durable-supply-intent-and-dispatch.md) specifies intent, strict binding, frozen request and receipt behavior, a fail-closed ambiguity policy and a CORE-only pilot. The [shared v1 fixtures](../contract/durable/v1/README.md) are pinned to the approved direct CORE contract. Evidence covers 12 intent vectors, 46 field-level normalization cases and 26 fault scenarios, with static fixture verification and disposable storage primitive probes. The proposed worker and adapter await implementation and qualification after review.
+
 **Acceptance:** reviewed ADRs, storage and job-envelope invariants; verified hosted context mechanism and approved adapter semantics before stable Gate B.
 
 ### JS-09 — Persistent storage and idempotent enqueue
@@ -199,7 +201,7 @@ Each checklist records scope and acceptance. Update this table after each milest
 | JS-05 | Verified | `61d9939` / [#12](https://github.com/VAT-Engine/sdk-js/pull/12) | The merged revision matches the final review tree `09ece7f`. All 55 pinned operations have explicit typed methods. Controlled HTTP exercised 61 documented success media/status combinations and 329 error statuses. A clean archive of the merged revision reproduced generation, passed 140 tests and verified the 29-file ESM/CommonJS/TypeScript package on Node 26.13.1. All seven [merged revision CI jobs](https://github.com/VAT-Engine/sdk-js/actions/runs/46166734986) passed. |
 | JS-06 | Verified | `78b6ad245e132f147efe2b55acf6bb35b7694575` / [#13](https://github.com/VAT-Engine/sdk-js/pull/13) | The merged tree matches reviewed head `ef4349868234bdc456d0a9aed8997493af1e9091`. The approved six-runtime run passed 155 tests and the 34-file package check. Controlled HTTP verified cursor contracts, key changes, cancellation, exact export bytes, fixture digests and read-only HTTP 421 recovery. All seven contract tooling tests and merged-main [CI](https://github.com/VAT-Engine/sdk-js/actions/runs/46171871071) passed. |
 | JS-07 | Accepted | `0.1.0-rc.3` / [#20](https://github.com/VAT-Engine/sdk-js/pull/20) | Owner accepted CORE-only Gate A on 2026-11-29. The independently reviewed archive reproduced byte for byte from merged main. RC.1 and RC.2 retain their historical qualification records. [Final acceptance](GATE_A_EVIDENCE.md#final-owner-acceptance) |
-| JS-08 | Planned | — / — | Adapter, packaging and documented durability semantics pending. |
+| JS-08 | Ready for review | [Design and fixtures](#js-08--durable-delivery-design-and-common-fixtures) | PostgreSQL, SQLite and Redis primitives verified. Contract tooling validates the v1 corpus and its exact wire/intent digests. The Direct archive retains the accepted RC.3 digest. Owner decisions on package split, reference topology, retry/retention limits and pilot remain open. |
 | JS-09 | Planned | — / — | Persistent adapter and restart/concurrency evidence pending. |
 | JS-10 | Planned | — / — | Worker, dependency and lost-acknowledgement evidence pending. |
 | JS-11 | Planned | — / — | Failure handling, compatibility and recovery evidence pending. |
