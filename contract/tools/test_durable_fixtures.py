@@ -18,12 +18,15 @@ REQUIRED_ARGS = {
     "profile_change": ("supplierEstablishment", "dispatch"), "record_fault": ("job", "fault"),
     "relay": ("vector", "asJob"), "restart": (), "restore": ("confirmedReconciliation",),
     "retention_scan": ("job",), "storage": ("available",), "upgrade": ("readerVersion", "newSerializer"),
-    "worker_turn": ("job",),
+    "worker_turn": ("job",), "compact_payload": ("job",),
+    "reconcile_permit": ("job", "worker", "attempt"), "retry_permit": ("job", "worker", "attempt"),
+    "send_permit": ("job", "worker", "attempt"),
 }
 
 EXTRA_ARGS = {
     "application_transaction": {"asJob"}, "enqueue": {"binding", "fault"}, "enqueue_race": {"firstCommits"},
-    "relay": {"fault"}, "upgrade": {"fault"}, "worker_turn": {"fault"},
+    "relay": {"fault"}, "upgrade": {"fault"}, "worker_turn": {"fault"}, "begin_dispatch": {"attempt"},
+    "reconcile_permit": {"fault"}, "send_permit": {"fault"},
 }
 
 
@@ -95,6 +98,19 @@ class DurableFixtureChecks(unittest.TestCase):
             ids = [entry["id"] for entry in self.corpus[group]]
             self.assertEqual(len(ids), len(set(ids)), group)
 
+    def test_execution_defaults_are_consistent(self):
+        limits = self.corpus["executionDefaults"]
+        self.assertEqual((limits["jobAgeMs"], limits["postPermits"], limits["concurrency"]), (86_400_000, 10, 4))
+        self.assertEqual((limits["retryFloorMs"], limits["backoffCapMs"]), (1_000, 300_000))
+        self.assertEqual((limits["invocationMs"], limits["leaseMs"], limits["renewalMs"]), (30_000, 60_000, 15_000))
+        self.assertEqual((limits["preflightStarts"], limits["preflightMs"], limits["permitReconcileMs"],
+                          limits["leaseMarginMs"]), (20, 5_000, 5_000, 5_000))
+        self.assertLess(limits["renewalMs"] + limits["invocationMs"] + limits["leaseMarginMs"], limits["leaseMs"])
+        self.assertLess(limits["preflightMs"] + limits["permitReconcileMs"], limits["invocationMs"])
+        self.assertGreaterEqual(limits["preflightStarts"], limits["postPermits"])
+        self.assertFalse(limits["automaticAmbiguousReplay"])
+        self.assertFalse(limits["automaticIdentityPurge"])
+
     def test_exact_wire_and_intent_vectors(self):
         components = self.openapi["components"]
         request = resolve(self.openapi, self.supply["requestBody"])["content"]["application/json"]["schema"]
@@ -156,6 +172,20 @@ class DurableFixtureChecks(unittest.TestCase):
         self.assertEqual(len({self.vectors[name]["intentSha256"] for name in
                               ("sale", "same-revision-omitted", "same-revision-null", "same-revision-changed")}), 4)
 
+    def test_correction_conflicts_share_one_series(self):
+        names = ("refund", "refund-next", "refund-next-changed-type", "refund-next-changed-anchor",
+                 "refund-next-changed-sale-revision")
+        bodies = [parse_json(self.vectors[name]["normalizedBodyUtf8"]) for name in names]
+        identity_fields = ("external_order_id", "external_line_id", "external_event_id")
+        identities = {(body["source_profile_id"], *(body["event"][field] for field in identity_fields))
+                      for body in bodies}
+        self.assertEqual(len(identities), 1)
+        self.assertEqual([body["event"]["event_version"] for body in bodies], [1, 2, 2, 2, 2])
+        self.assertEqual([body["event"]["event_type"] for body in bodies],
+                         ["refund", "refund", "credit_note", "refund", "refund"])
+        self.assertEqual([self.vectors[name]["dependency"]["saleJobId"] for name in names],
+                         ["sale-job", "sale-job", "sale-job", "other-sale-job", "newer-sale-job"])
+
     def test_reference_examples(self):
         for vector in self.corpus["referenceCases"]:
             for field in vector["fields"]:
@@ -179,6 +209,7 @@ class DurableFixtureChecks(unittest.TestCase):
         for scenario in self.corpus["scenarios"]:
             with self.subTest(scenario=scenario["id"]):
                 jobs = set()
+                attempts = {}
                 counts = {}
                 for step in scenario["steps"]:
                     args = step["args"]
@@ -191,8 +222,22 @@ class DurableFixtureChecks(unittest.TestCase):
                     jobs.update(args.get("aliases", []))
                     if "asJob" in args:
                         jobs.add(args["asJob"])
-                    if "sameJobAs" in expect:
-                        self.assertIn(expect["sameJobAs"], jobs)
+                    for key in ("sameJobAs", "familyFrom"):
+                        if key in expect:
+                            self.assertIn(expect[key], jobs)
+                    if "attempt" in args:
+                        identity = (args["job"], args["worker"])
+                        if action == "begin_dispatch":
+                            self.assertNotIn(args["attempt"], attempts)
+                            attempts[args["attempt"]] = identity
+                        else:
+                            self.assertEqual(attempts[args["attempt"]], identity)
+                    if expect["result"] == "series_conflict":
+                        self.assertEqual(expect["loserGuardTouches"], 0)
+                        self.assertEqual(expect["posts"], counts.get("posts", 0))
+                    if expect["result"] in {"permit_commit_unknown", "permit_rolled_back", "permit_confirmed",
+                                            "permit_expired", "permit_consumed"}:
+                        self.assertEqual(expect["posts"], counts.get("posts", 0))
                     for vector in args.get("vectors", []) + [args[key] for key in ("vector",) if key in args]:
                         item = self.vectors[vector]
                         if item["dependency"] and expect["result"] != "intent_conflict":
@@ -201,7 +246,7 @@ class DurableFixtureChecks(unittest.TestCase):
                         self.assertIn("frozen", self.vectors[expect["frozenAs"]])
                     if "retainedVector" in expect:
                         self.assertIn(expect["retainedVector"], self.vectors)
-                    for name in ("posts", "preflights", "remoteEffects"):
+                    for name in ("posts", "preflights", "remoteEffects", "permits"):
                         if name in expect:
                             self.assertGreaterEqual(expect[name], counts.get(name, 0))
                             counts[name] = expect[name]
