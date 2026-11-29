@@ -1,6 +1,6 @@
 # Official VAT Engine SDK for TypeScript and JavaScript. Integrate EU VAT calculations, reporting, and compliance workflows into server-side applications.
 
-Version `0.1.0-rc.2` is an unpublished Gate A review candidate for server-side direct HTTP use. Final hosted qualification and independent application acceptance remain pending. Durable delivery is unavailable. [Implementation plan](https://github.com/VAT-Engine/sdk-js/blob/main/MD/IMPLEMENTATION_PLAN.md) · [Changelog](CHANGELOG.md)
+Version `0.1.0-rc.3` is an unpublished Gate A review candidate for server-side direct HTTP use. Independent application acceptance and final owner approval remain pending. Durable delivery is unavailable. [Implementation plan](https://github.com/VAT-Engine/sdk-js/blob/main/MD/IMPLEMENTATION_PLAN.md) · [Changelog](CHANGELOG.md)
 
 ## Install the local candidate
 
@@ -13,7 +13,7 @@ npm pack --ignore-scripts
 ```
 
 ```sh
-npm install --ignore-scripts /path/to/vat-engine-sdk-0.1.0-rc.2.tgz
+npm install --ignore-scripts /path/to/vat-engine-sdk-0.1.0-rc.3.tgz
 ```
 
 ## Support matrix
@@ -133,10 +133,7 @@ const { bytes, filename, sha256Hex } = await prepareDownload(csv);
 Pass the original SDK response to `prepareDownload`. It returns the exact artifact bytes even for structured JSON exports with typed `data`. The helper returns a SHA-256 digest and byte size for every download. To verify an immutable locked artifact, use the digest and size from the matching export record.
 
 ```js
-const exportID = Number(record.id);
-if (!Number.isSafeInteger(exportID) || exportID < 1) throw new RangeError("Unsupported export ID");
-
-const response = await client.reports.downloadLockedUnionOssExport({ path: { exportID } });
+const response = await client.reports.downloadLockedUnionOssExport({ path: { exportID: record.id } });
 const artifact = await prepareDownload(response, {
   expectedSha256Hex: record.sha256_hex,
   expectedByteLength: record.byte_size,

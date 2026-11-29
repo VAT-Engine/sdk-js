@@ -1425,7 +1425,9 @@
         "operational",
         "sandbox"
       ],
-      "fixtures": [],
+      "fixtures": [
+        "locked-export-int64-records"
+      ],
       "operationId": "listLockedUnionOSSReturnPeriods",
       "pagination": null,
       "request": {
@@ -1535,6 +1537,8 @@
           "path:exportID": {
             "required": true,
             "schema": {
+              "format": "int64",
+              "maximum": 9223372036854775807,
               "minimum": 1,
               "type": "integer"
             }
@@ -1609,7 +1613,7 @@
         "full",
         "read-only"
       ],
-      "wireSha256": "61683bdb13a9f6b180d9818fdfeeec959fc79c767d791edcb03ed75428df8e6d"
+      "wireSha256": "48bbc80f956dd70406bafb912905952a616a7ac2d24155c83cbe7f9da38241a1"
     },
     "GET /v1/reports/multi-jurisdiction": {
       "authentication": "api_key",

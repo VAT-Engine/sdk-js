@@ -1790,8 +1790,9 @@ export const operations: Readonly<Record<string, OperationShape>> = {
         "name": "#/components/schemas/AuthContextID"
       },
       "path:exportID": {
-        "kind": "integer",
-        "minimum": "1"
+        "kind": "int64",
+        "minimum": "1",
+        "maximum": "9223372036854775807"
       }
     },
     "responses": {

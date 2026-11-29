@@ -7,6 +7,8 @@ type Calculation = ApiResult<"vat.calculateAndPersist">;
 type Receipt = ApiResult<"supplies.commit">;
 type Claim = ApiResult<"auth.claimAgentApiKey">;
 type Sme = ApiResult<"sme.checkEligibility">;
+type LockedPeriod = ApiResult<"reports.listLockedUnionOssReturnPeriods">["data"]["items"][number];
+type LockedExport = NonNullable<LockedPeriod["exports"]>[number];
 
 export type PublicDeclarations = [
   Check<Equal<ApiInput<"vat.calculateAndPersist">["body"]["gross_amount_minor"], Int64Input>>,
@@ -18,6 +20,8 @@ export type PublicDeclarations = [
   Check<Equal<Receipt["metadata"]["status"], 200 | 201>>,
   Check<Equal<Claim["data"]["api_key"], string>>,
   Check<Equal<Sme["data"]["ecb_rate_eur"], number | null | undefined>>,
+  Check<Equal<LockedExport["id"], bigint>>,
+  Check<Equal<ApiInput<"reports.downloadLockedUnionOssExport">["path"]["exportID"], Int64Input>>,
   Check<Equal<ApiResult<"reports.downloadLockedUnionOssExport">["data"], Uint8Array>>,
   Check<Equal<ApiResult<"transactions.export">["kind"], "bytes">>,
   Check<Equal<ApiResult<"reports.exportUnionOssQuarterlySummary">["kind"], "bytes" | "json">>,
@@ -52,6 +56,10 @@ export function callingConventions(client: VatClient) {
   client.vat.calculateAndPersist({ body: { country: "DE", currency: "EUR", tax_class_id: "standard", gross_amount_minor: "10", price_includes_vat: true } });
   // @ts-expect-error An explicit undefined is distinct from omission on exact optional fields.
   client.customerVat.listEvents({ query: { pending_only: undefined } });
+}
+
+export function downloadReturnedExport(client: VatClient, record: LockedExport) {
+  return client.reports.downloadLockedUnionOssExport({ path: { exportID: record.id } });
 }
 
 export type NamedResults = { [Name in ApiMethodName]: ApiResult<Name>["metadata"]["status"] };

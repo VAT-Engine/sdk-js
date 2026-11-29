@@ -5488,8 +5488,10 @@ paths:
         required: true
         schema:
           type: integer
+          format: int64
           minimum: 1
-        description: Numeric locked export identifier.
+          maximum: 9223372036854775807
+        description: Positive signed 64-bit locked export identifier.
         example: 41
       responses:
         '200':

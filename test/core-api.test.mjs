@@ -328,6 +328,92 @@ test("typed download returns the original pinned JSON archive bytes", async (t) 
   assert.equal(createHash("sha256").update(result.data).digest("hex"), response.sha256);
 });
 
+test("locked export records round trip exact positive int64 IDs with tenant and integrity checks", async (t) => {
+  const periods = getFixture("locked-export-int64-records");
+  const archives = getFixture("json-archive-bytes");
+  const [{ request: owner, response: listing }] = periods.exchanges;
+  const [{ response: archive }, { request: outsider, response: denied }] = archives.exchanges;
+  const ownerKey = owner.headers["X-API-Key"];
+  const outsiderKey = outsider.headers["X-API-Key"];
+  const outsiderContext = "ctx_" + "b".repeat(64);
+  const contexts = new Map([[ownerKey, contextId], [outsiderKey, outsiderContext]]);
+  const contextPath = "/v1/auth/context";
+  const listPath = periods.operation.slice("GET ".length);
+  const exportPath = listPath + "/exports/";
+  const bytes = readFileSync(new URL(archive.bodyFile, root));
+  const expectedIds = periods.assertions.map(({ decimalDigits }) => BigInt(decimalDigits));
+
+  const { config, calls } = await local(t, (call, res) => {
+    const requester = call.headers["x-api-key"];
+    const environment = { "X-VAT-Environment": "production" };
+    if (call.url === contextPath) {
+      res.writeHead(200, { ...environment, "Content-Type": json, "Cache-Control": "no-store" });
+      res.end(JSON.stringify({ context_id: contexts.get(requester), environment: "production", scopes: ["read-only"] }));
+      return;
+    }
+    const selected = requester === ownerKey ? (call.url === listPath ? listing : archive) : denied;
+    res.writeHead(selected.status, { ...environment, ...selected.headers, "Content-Type": selected.media });
+    res.end(selected === archive ? bytes : selected.body);
+  });
+
+  const clientFor = (apiKey) => createVatClient({
+    ...config, apiKey, retry: false,
+    strictContext: { baseUrl: config.baseUrl, environment: "production", contextId: contexts.get(apiKey) },
+  });
+  const client = clientFor(ownerKey);
+  const { data } = await client.reports.listLockedUnionOssReturnPeriods();
+  const records = data.items[0].exports;
+  assert.deepEqual(records.map(({ id }) => id), expectedIds);
+
+  for (const record of records) {
+    const response = await client.reports.downloadLockedUnionOssExport({ path: { exportID: record.id } });
+    const artifact = await prepareDownload(response, {
+      expectedSha256Hex: record.sha256_hex,
+      expectedByteLength: record.byte_size,
+    });
+    assert.deepEqual(Buffer.from(artifact.bytes), bytes);
+    assert.equal(artifact.sha256Hex, record.sha256_hex);
+    assert.equal(artifact.filename, record.filename);
+  }
+
+  const safeNumber = Number.MAX_SAFE_INTEGER;
+  const numberDownload = await client.reports.downloadLockedUnionOssExport({ path: { exportID: safeNumber } });
+  assert.deepEqual(Buffer.from(numberDownload.data), bytes);
+  await assert.rejects(prepareDownload(numberDownload, { expectedSha256Hex: "0".repeat(64) }),
+    { kind: "integrity_mismatch" });
+  const dispatches = calls.length;
+  for (const exportID of [safeNumber + 1, 9223372036854775808n, 0, -1, 0n, -1n]) {
+    await assert.rejects(client.reports.downloadLockedUnionOssExport({ path: { exportID } }), { kind: "invalid_request" });
+  }
+  assert.equal(calls.length, dispatches);
+
+  const foreignRecord = records.at(-1);
+  const deniedId = BigInt(archives.assertions[0].decimalDigits);
+  assert.equal(foreignRecord.id, deniedId);
+  await assert.rejects(
+    clientFor(outsiderKey).reports.downloadLockedUnionOssExport({ path: { exportID: foreignRecord.id } }),
+    (error) => {
+      assert(error instanceof VatTransportError);
+      assert.equal(error.kind, "not_found");
+      assert.equal(error.status, 404);
+      const { error: code, detail } = JSON.parse(denied.body);
+      assert.deepEqual(error.getServerError(), { code, detail });
+      return true;
+    },
+  );
+  const ownerPaths = [listPath, ...expectedIds.map((id) => exportPath + id), exportPath + safeNumber];
+  const expectedCalls = [
+    ...ownerPaths.flatMap((url) => [[contextPath, ownerKey], [url, ownerKey]]),
+    [contextPath, outsiderKey],
+    [exportPath + deniedId, outsiderKey],
+  ];
+  assert.deepEqual(calls.map(({ url, headers }) => [url, headers["x-api-key"]]), expectedCalls);
+  for (const { url, method, headers } of calls) {
+    assert.equal(method, "GET");
+    if (url !== contextPath) assert.equal(headers["x-vat-expected-context"], contexts.get(headers["x-api-key"]));
+  }
+});
+
 test("registration and credential claim run only on explicit named calls and never install the returned key", async (t) => {
   const registration = getFixture("agent-registration").exchanges[0];
   const [pending, approved] = getFixture("agent-claim").exchanges;

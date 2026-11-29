@@ -6941,10 +6941,10 @@ export interface operations {
             };
             path: {
                 /**
-                 * @description Numeric locked export identifier.
+                 * @description Positive signed 64-bit locked export identifier.
                  * @example 41
                  */
-                exportID: number;
+                exportID: bigint;
             };
             cookie?: never;
         };
