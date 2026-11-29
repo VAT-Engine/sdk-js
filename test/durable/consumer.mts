@@ -1,0 +1,31 @@
+import { Pool } from "pg";
+import { createDurableQueue, DurableError } from "@vat-engine/durable";
+import type { CommittedSupplyIntent } from "@vat-engine/durable";
+import { createPostgresStorage } from "@vat-engine/durable-postgres";
+
+const pool = new Pool();
+const storage = createPostgresStorage(pool);
+const queue = createDurableQueue(storage);
+const client = await pool.connect();
+createDurableQueue(storage.inTransaction(client));
+client.release();
+
+const sale = {
+  source_profile_id: "9007199254740995",
+  event: {
+    external_order_id: "example", external_line_id: "line", event_type: "sale",
+    event_version: 9007199254740993n, supply_date: "2026-06-15", customer_type: "b2c", supply_kind: "goods",
+    currency: "EUR", currency_scale: 2, taxable_amount_minor: 10000n, gross_amount_minor: 10000,
+  },
+} satisfies CommittedSupplyIntent;
+
+try {
+  const job = await queue.enqueue("fixture-binding", sale);
+  const id: string = job.jobId;
+  void id;
+} catch (error) {
+  if (error instanceof DurableError) {
+    const code: string = error.code;
+    void code;
+  }
+}

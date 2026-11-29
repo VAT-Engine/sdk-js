@@ -1,6 +1,6 @@
 # ADR 0003 — Durable delivery storage and worker boundary
 
-**Status:** Direction accepted. P2 amendments proposed for JS-08 review · 2026-11-29
+**Status:** Accepted through JS-08 · 2026-11-29
 
 ## Decision
 
@@ -69,4 +69,4 @@ Use dedicated application-side roles, TLS to remotely hosted stores, encrypted s
 
 ## Verification and open decisions
 
-Disposable probes on PostgreSQL 18.7 verified same-transaction rollback, concurrent uniqueness with a fresh winner read, independent selection with `SKIP LOCKED`, zero rows changed under a stale epoch and persistence after an immediate server restart. SQLite 3.46.1 reproduced same-file rollback and the second writer's `SQLITE_BUSY`. That installed version serves only as a behavior probe. Redis 8.6.4 verified non-rollback after an execution-time error and that a reclaimed stream entry can still be acknowledged without an application fence. The [common fixture corpus](../../contract/durable/v1/README.md) specifies behavior a future adapter and worker must demonstrate. A successful local commit probe cannot qualify primary loss, backup restore, application outbox integration, production hosting or Gate B. The owner accepted the package split and the single-primary PostgreSQL 18.x topology. The P2 amendments, execution limits and pilot evidence still require review before JS-09.
+Disposable probes on PostgreSQL 18.7 verified same-transaction rollback, concurrent uniqueness with a fresh winner read, independent selection with `SKIP LOCKED`, zero rows changed under a stale epoch and persistence after an immediate server restart. SQLite 3.46.1 reproduced same-file rollback and the second writer's `SQLITE_BUSY`. That installed version serves only as a behavior probe. Redis 8.6.4 verified non-rollback after an execution-time error and that a reclaimed stream entry can still be acknowledged without an application fence. The [common fixture corpus](../../contract/durable/v1/README.md) specifies behavior a future adapter and worker must demonstrate. A successful local commit probe cannot qualify primary loss, backup restore, application outbox integration, production hosting or Gate B. The owner accepted the package split and the single-primary PostgreSQL 18.x topology. The owner accepted the P2 amendments, execution defaults and shared fixtures at [SDK #23](https://github.com/VAT-Engine/sdk-js/pull/23). Runtime qualification and pilot evidence remain required.

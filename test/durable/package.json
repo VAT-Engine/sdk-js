@@ -1,0 +1,9 @@
+{
+  "name": "sdk-durable-integration-test",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@types/pg": "8.23.1",
+    "pg": "8.23.1"
+  }
+}

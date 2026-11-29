@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "paths": { "@vat-engine/durable/storage": ["../durable/dist/packages/durable/src/storage.d.ts"] }
+  },
+  "include": ["src/**/*.ts"]
+}

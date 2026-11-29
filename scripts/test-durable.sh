@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+scratch=$(mktemp -d)
+container=''
+cleanup() {
+  if [[ -n "$container" ]]; then docker rm -fv "$container" >/dev/null; fi
+  find "$scratch" -depth -delete
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+npm --prefix packages/durable ci --ignore-scripts --no-audit --no-fund
+node scripts/generate-durable-schema.mjs --check
+node_modules/.bin/tsc -p packages/durable
+node_modules/.bin/tsc -p packages/durable-postgres
+npm pack ./packages/durable --ignore-scripts --pack-destination "$scratch" --json > "$scratch/durable-pack.json"
+npm pack ./packages/durable-postgres --ignore-scripts --pack-destination "$scratch" --json > "$scratch/postgres-pack.json"
+
+cp test/durable/{package.json,package-lock.json,postgres.test.mjs,process-enqueue.mjs,consumer.mts} "$scratch/"
+cp contract/durable/v1/cases.json "$scratch/"
+(
+  cd "$scratch"
+  npm ci --ignore-scripts --no-audit --no-fund
+  npm install --ignore-scripts --no-audit --no-fund --no-save ./*.tgz
+)
+
+node_modules/.bin/tsc --strict --exactOptionalPropertyTypes --module NodeNext --target ES2022 --noEmit "$scratch/consumer.mts"
+container=$(docker run --detach --publish 127.0.0.1::5432 --env POSTGRES_PASSWORD=integration-only \
+  --env POSTGRES_DB=app_durable postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71)
+port=$(docker port "$container" 5432/tcp)
+export DURABLE_TEST_PORT="${port##*:}" DURABLE_TEST_CONTAINER="$container"
+cd "$scratch"
+node --test --test-timeout 120000 postgres.test.mjs
