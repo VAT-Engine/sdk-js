@@ -260,3 +260,24 @@ export async function verifyStoredJob(binding: TrustedBinding, job: StoredJob): 
     throw new DurableError("corrupt_record");
   }
 }
+
+/** Resolve only against the authoritative receipt for the previously verified sale anchor. */
+export async function freezeForDispatch(binding: TrustedBinding, job: StoredJob, originalId: string | null): Promise<FrozenSupply> {
+  await verifyStoredJob(binding, job);
+  if (job.identity.saleJobId === null) {
+    if (!job.envelope.frozen || originalId !== null) throw new DurableError("corrupt_record");
+    return job.envelope.frozen;
+  }
+  if (originalId === null || !uuid.test(originalId)) throw new DurableError("corrupt_record");
+  const body = job.envelope.bodyUtf8;
+  if (body === null || !body.endsWith("}")) throw new DurableError("corrupt_record");
+  if (job.envelope.frozen) {
+    const frozen = job.envelope.frozen;
+    if (record(exactTokens(frozen.bodyUtf8)).original_supply_event_id !== originalId) {
+      throw new DurableError("corrupt_record");
+    }
+    return frozen;
+  }
+  // The enqueue codec already validated and encoded every fact. Insert the one resolved UUID.
+  return freezeBody(body.slice(0, -1) + ',"original_supply_event_id":' + JSON.stringify(originalId) + "}", binding);
+}

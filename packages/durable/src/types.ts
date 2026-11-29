@@ -36,7 +36,8 @@ type CorrectionInput = Omit<CoreBody, "original_supply_event_id" | "event"> & {
 };
 export type CommittedSupplyIntent = SaleInput | CorrectionInput;
 
-export type JobState = "queued" | "waiting_dependency" | "needs_attention" | "delivered";
+export type JobState = "queued" | "waiting_dependency" | "leased" | "retry_scheduled" |
+  "needs_attention" | "delivered" | "outcome_unknown" | "quarantined";
 
 export interface DeliveryReceipt {
   readonly id: string;

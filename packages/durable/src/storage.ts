@@ -68,4 +68,8 @@ export interface DurableStorage {
   findJob(bindingId: string, jobId: string): Promise<StoredJob | null>;
 }
 
-export { verifyStoredJob } from "./intent.js";
+export { freezeForDispatch, verifyStoredJob } from "./intent.js";
+export type {
+  ApprovedContinuation, DispatchAttempt, DispatchPermit, DurableWorkerStorage, WorkerClaim, WorkerExecution,
+  WorkerFinish, WorkerLease, WorkerReason, WorkerScope,
+} from "./worker-store.js";

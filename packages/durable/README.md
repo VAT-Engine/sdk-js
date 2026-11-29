@@ -2,8 +2,8 @@
 
 `@vat-engine/durable` is an opt-in server-side enqueue API for CORE committed supplies. It uses a
 storage adapter supplied by the application. `@vat-engine/durable-postgres` is the PostgreSQL 18
-reference adapter. This candidate persists jobs and exposes their local status. It has no worker or
-credential resolver. Keep using the independent Direct SDK for immediate requests.
+reference adapter. This candidate provides persistent enqueue and an explicitly started worker.
+Keep using the independent Direct SDK for immediate requests.
 
 Enroll a binding using a destination and context identity verified by a trusted operator. Give the
 binding a non-secret application alias such as `ref:secrets/vat-merchant-a`. The application owns
@@ -28,3 +28,40 @@ bodies, credential aliases and durable database contents in the application’s 
 
 JavaScript strings must already have been decoded from valid UTF-8. Decode bytes with a fatal UTF-8
 decoder before constructing the input. JavaScript strings with unpaired surrogates are rejected.
+
+## Run the worker
+
+```ts
+import { createDurableWorker } from "@vat-engine/durable";
+
+const worker = createDurableWorker(storage, {
+  bindingIds: [binding.id],
+  resolveCredential: (reference, signal) => applicationSecrets.read(reference, { signal }),
+  onDiagnostic: ({ jobId, reason }) => applicationLogger.info({ jobId, reason }),
+});
+
+worker.start();
+// At shutdown, stop new claims and drain for up to 10 seconds.
+const { drained } = await worker.stop(10_000);
+```
+
+Use an application-owned resolver that returns the API key for the enrolled reference and honors
+cancellation. The worker resolves and verifies a fresh credential for each invocation, uses the
+same credential and enrolled assertion on the POST, and never stores the key. Each committed
+permit authorizes at most one SDK send of the frozen request. Job receipts represent CORE
+acceptance. The same family is serialized, and a correction waits for the exact original
+sale receipt before freezing its UUID.
+
+The approved defaults allow four concurrent claims across workers, 20 preflights and 10 committed
+permits per job, 24 hours of automatic job age, and 30 seconds per invocation. A 60-second lease
+renews every 15 seconds. Retry delays are persisted with jitter and respect a valid Retry-After
+within the applicable horizon. A confirmed receipt settles an attempt, and an ambiguous send
+preserves its uncertainty across restarts. Once the shutdown bound expires, active invocations
+are cancelled. Already handed-off HTTP requests can still have an unknown outcome.
+
+Automatic replay after ambiguity defaults off. A continuation policy must be explicitly reviewed
+for the deployment, binding, contract and replay window. The window is an application safety
+bound. The backend provides no replay TTL. The integration corpus uses a synthetic continuation
+policy against a local peer. A normal application should treat `outcome_unknown` as requiring
+reconciliation. This candidate establishes local behavior. Hosted Gate B qualification, backup
+restore and compaction remain separately reviewed work.

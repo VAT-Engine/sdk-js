@@ -1,0 +1,517 @@
+import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:https";
+import { performance } from "node:perf_hooks";
+import process from "node:process";
+import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import pg from "pg";
+import { createDurableQueue, createDurableWorker, durableExecutionDefaults } from "@vat-engine/durable";
+import { createPostgresStorage } from "@vat-engine/durable-postgres";
+
+const fixtures = JSON.parse(readFileSync("cases.json", "utf8"));
+const vectors = new Map(fixtures.vectors.map(vector => [vector.id, vector]));
+const context = fixtures.bindings["merchant-a"].contextId;
+const otherContext = fixtures.bindings["tenant-b"].contextId;
+const execution = Object.freeze({
+  jobAgeMs: 20_000, postPermits: 3, preflightStarts: 4, retryFloorMs: 100, backoffCapMs: 250,
+  invocationMs: 1400, preflightMs: 450, permitReconcileMs: 500, leaseMs: 2300, renewalMs: 300,
+  leaseMarginMs: 150, concurrency: 2,
+});
+const connection = {
+  host: "127.0.0.1", port: Number(process.env.DURABLE_TEST_PORT), user: "postgres",
+  password: "integration-only", connectionTimeoutMillis: 1500,
+};
+const database = "app_worker";
+let pool;
+let storage;
+let queue;
+
+function readInput(id, saleJobId) {
+  const body = JSON.parse(vectors.get(id).inputBodyUtf8, (_key, value, token) =>
+    typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) ? BigInt(token.source) : value);
+  return saleJobId === undefined ? body : { ...body, saleJobId };
+}
+
+async function waitFor(observe, maxMs = 6000) {
+  const end = performance.now() + maxMs;
+  while (performance.now() < end) {
+    const result = await observe();
+    if (result) return result;
+    await delay(20);
+  }
+  assert.fail("Worker test condition did not occur before its deadline");
+}
+
+function send(res, status, body, headers = {}) {
+  res.writeHead(status, { "content-type": "application/json", "x-vat-environment": "production", ...headers });
+  res.end(typeof body === "string" ? body : JSON.stringify(body));
+}
+
+function reply(res, vector, success = "accepted") {
+  const { status, bodyUtf8 } = vectors.get(vector).responses[success];
+  send(res, status, bodyUtf8);
+}
+
+async function peer(t, handlers = {}) {
+  const posts = [];
+  const preflights = [];
+  const unexpected = [];
+  const failures = [];
+  const server = createServer({ key: readFileSync("worker-key.pem"), cert: readFileSync("worker-cert.pem") },
+    async (req, res) => {
+      try {
+        if (req.method === "GET" && req.url === "/qa/v1/auth/context") {
+          preflights.push(req.headers);
+          const supported = { context_id: context, environment: "production", scopes: ["full"] };
+          if (handlers.preflight) await handlers.preflight(res, supported, req.headers);
+          else send(res, 200, supported, { "cache-control": "no-store" });
+        } else if (req.method === "POST" && req.url === "/qa/v1/supplies") {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const text = Buffer.concat(chunks).toString("utf8");
+          posts.push({ text, headers: req.headers, at: performance.now() });
+          assert.equal(req.headers["x-vat-expected-context"], context);
+          assert.equal(req.headers["content-type"], "application/json");
+          if (handlers.post) await handlers.post(res, text, posts.length);
+          else reply(res, "sale");
+        } else {
+          unexpected.push(req.url);
+          send(res, 404, {});
+        }
+      } catch (error) {
+        failures.push(error);
+        res.destroy();
+      }
+    });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    assert.deepEqual(unexpected, []);
+    assert.deepEqual(failures, []);
+  });
+  return { baseUrl: "https://127.0.0.1:" + server.address().port + "/qa", posts, preflights };
+}
+
+function enroll(remote) {
+  return queue.enrollBinding({
+    baseUrl: remote.baseUrl, contextId: context, environment: "production",
+    credentialRef: "ref:fixture/worker", maxRetainedJobs: 100,
+  });
+}
+
+function worker(t, binding, options = {}, adapter = storage) {
+  const instance = createDurableWorker(adapter, {
+    bindingIds: [binding.id], execution, pollMs: 20,
+    resolveCredential: async () => "synthetic-worker-key", ...options,
+  });
+  t.after(() => instance.stop(500));
+  return instance;
+}
+
+function continuation(binding, windowMs = 12_000) {
+  return { id: "fixture-continuation", bindingId: binding.id, contractSha256: fixtures.contractSha256, windowMs };
+}
+
+const enqueue = (binding, id, saleJobId) => queue.enqueue(binding.id, readInput(id, saleJobId));
+const workState = (binding, job, target) => waitFor(async () => {
+  const stored = await queue.getJob(binding.id, job.jobId);
+  return stored?.state === target && stored;
+});
+async function observation(binding, job) {
+  return (await pool.query(`SELECT state, permits, preflights, lease_epoch::text AS epoch, uncertain, envelope, worker_reason AS reason
+    FROM vat_durable.job WHERE (binding_id,id)=($1,$2)`, [binding.id, job.jobId])).rows[0];
+}
+async function attempts(binding, job) {
+  return (await pool.query(`SELECT id, outcome, request_digest, lease_epoch::text AS epoch, send_until
+    FROM vat_durable.dispatch_attempt WHERE (binding_id,job_id)=($1,$2) ORDER BY lease_epoch`,
+  [binding.id, job.jobId])).rows;
+}
+
+test("real PostgreSQL and native HTTPS durable worker", async t => {
+  const admin = new pg.Pool({ ...connection, database: "app_durable" });
+  await admin.query("CREATE DATABASE app_worker");
+  await admin.end();
+  pool = new pg.Pool({ ...connection, database });
+  storage = createPostgresStorage(pool);
+  queue = createDurableQueue(storage);
+  t.after(() => pool.end());
+  await storage.migrate();
+
+  await t.test("lifecycle is explicit and the approved defaults are exact", async t => {
+    const { automaticAmbiguousReplay, automaticIdentityPurge, ...expected } = fixtures.executionDefaults;
+    assert.equal(automaticAmbiguousReplay, false);
+    assert.equal(automaticIdentityPurge, false);
+    assert.deepEqual(durableExecutionDefaults, expected);
+    const remote = await peer(t);
+    const binding = await enroll(remote);
+    const job = await enqueue(binding, "sale");
+    const instance = worker(t, binding, { execution: { ...execution, ignoredOption: "synthetic-secret-canary" } });
+    await delay(80);
+    assert.deepEqual(remote.preflights, []);
+    assert.equal((await observation(binding, job)).state, "queued");
+    instance.start();
+    assert.throws(() => instance.start());
+    await workState(binding, job, "delivered");
+    assert.deepEqual(await instance.stop(800), { drained: true });
+    assert.equal(remote.preflights.length, 1);
+    assert.equal(remote.posts.length, 1);
+    assert.equal(remote.posts[0].text, vectors.get("sale").frozen.bodyUtf8);
+    assert.deepEqual((await pool.query("SELECT execution FROM vat_durable.worker_configuration")).rows[0].execution, execution);
+  });
+
+  await t.test("default fail-closed remote ambiguity and a blocked dependent refund", async t => {
+    const remote = await peer(t, { post: res => res.destroy() });
+    const binding = await enroll(remote);
+    const sale = await enqueue(binding, "sale");
+    const refund = await enqueue(binding, "refund", sale.jobId);
+    const instance = worker(t, binding);
+    instance.start();
+    await workState(binding, sale, "outcome_unknown");
+    assert.equal((await queue.getJob(binding.id, refund.jobId)).state, "waiting_dependency");
+    await instance.stop();
+    const restarted = worker(t, binding);
+    restarted.start();
+    await delay(300);
+    assert.equal(remote.posts.length, 1);
+    assert.equal(remote.preflights.length, 1);
+    assert.deepEqual((await attempts(binding, sale)).map(row => row.outcome), ["unknown"]);
+  });
+
+  await t.test("approved synthetic continuation recovers duplicate receipt and delivers linked refund", async t => {
+    const effects = new Set();
+    const remote = await peer(t, { post(res, raw, number) {
+      if (number < 3) {
+        assert.equal(raw, vectors.get("sale").frozen.bodyUtf8);
+        effects.add("sale");
+        if (number === 1) return res.destroy();
+        return reply(res, "sale", "duplicate");
+      }
+      assert.equal(raw, vectors.get("refund").frozen.bodyUtf8);
+      effects.add("refund");
+      reply(res, "refund");
+    } });
+    const binding = await enroll(remote);
+    const sale = await enqueue(binding, "sale");
+    const refund = await enqueue(binding, "refund", sale.jobId);
+    const config = { continuation: continuation(binding) };
+    const first = worker(t, binding, { ...config, pollMs: 1000, resolveCredential: async () => "synthetic-first" });
+    first.start();
+    await workState(binding, sale, "retry_scheduled");
+    await first.stop();
+    const repeated = await enqueue(binding, "sale-padded");
+    assert.equal(repeated.jobId, sale.jobId);
+    const recovery = worker(t, binding, { ...config, resolveCredential: async () => "synthetic-rotation" });
+    recovery.start();
+    const delivered = await workState(binding, sale, "delivered");
+    const settledRefund = await workState(binding, refund, "delivered");
+    assert.equal(delivered.receipt.result, "duplicate");
+    assert.equal(delivered.receipt.id, JSON.parse(vectors.get("sale").responses.accepted.bodyUtf8).id);
+    assert.equal(settledRefund.receipt.result, "imported");
+    assert.equal(remote.posts.length, 3);
+    assert.equal(effects.size, 2);
+    assert.deepEqual(remote.posts.map(p => p.headers["x-api-key"]), ["synthetic-first", "synthetic-rotation", "synthetic-rotation"]);
+    assert.deepEqual(remote.preflights.map(p => p["x-api-key"]), remote.posts.map(p => p.headers["x-api-key"]));
+    const history = await attempts(binding, sale);
+    assert.deepEqual(history.map(row => row.outcome), ["unknown", "accepted"]);
+    assert.equal(history[0].request_digest, history[1].request_digest);
+    assert.deepEqual(await enqueue(binding, "refund-padded", sale.jobId), settledRefund);
+  });
+
+  await t.test("wrong context, wrong environment, missing scope and cache validation have zero POSTs", async t => {
+    for (const invalid of [{ context_id: otherContext }, { environment: "sandbox" }, { scopes: ["read_only"] }, {}]) {
+      const remote = await peer(t, { preflight(res, supported) {
+        const cache = Object.keys(invalid).length ? { "cache-control": "no-store" } : {};
+        send(res, 200, { ...supported, ...invalid }, cache);
+      } });
+      const binding = await enroll(remote);
+      const job = await enqueue(binding, "sale");
+      const instance = worker(t, binding);
+      instance.start();
+      await workState(binding, job, "needs_attention");
+      assert.equal(remote.preflights.length, 1);
+      assert.equal(remote.posts.length, 0);
+      assert.equal((await observation(binding, job)).permits, 0);
+      assert.deepEqual(await attempts(binding, job), []);
+      await instance.stop();
+    }
+  });
+
+  await t.test("429 respects Retry-After and continues through a verified same-context credential", async t => {
+    const remote = await peer(t, { post(res, _raw, n) {
+      if (n === 1) return send(res, 429, { detail: "synthetic rate limit" }, { "retry-after": "1" });
+      reply(res, "sale");
+    } });
+    const binding = await enroll(remote);
+    const job = await enqueue(binding, "sale");
+    let credentials = 0;
+    const instance = worker(t, binding, { resolveCredential: async () => "synthetic-" + ++credentials });
+    instance.start();
+    await workState(binding, job, "retry_scheduled");
+    await delay(300);
+    assert.equal(remote.posts.length, 1);
+    await workState(binding, job, "delivered");
+    assert.ok(remote.posts[1].at - remote.posts[0].at >= 950);
+    assert.equal(credentials, 2);
+    assert.equal(remote.preflights[1]["x-api-key"], remote.posts[1].headers["x-api-key"]);
+    assert.deepEqual((await attempts(binding, job)).map(r => r.outcome), ["rejected", "accepted"]);
+  });
+
+  await t.test("eligible preflight retries are bounded and never charge POST permits", async t => {
+    const remote = await peer(t, { preflight(res) { send(res, 503, { detail: "synthetic outage" }); } });
+    const binding = await enroll(remote);
+    const job = await enqueue(binding, "sale");
+    worker(t, binding).start();
+    await workState(binding, job, "needs_attention");
+    assert.equal(remote.preflights.length, execution.preflightStarts);
+    assert.equal((await observation(binding, job)).preflights, execution.preflightStarts);
+    assert.equal(remote.posts.length, 0);
+  });
+
+  await t.test("server rejections, redirects and a bad receipt never advance dependents", async t => {
+    for (const [kind, state] of [["403", "needs_attention"], ["421", "outcome_unknown"],
+      ["307", "outcome_unknown"], ["receipt", "outcome_unknown"]]) {
+      const remote = await peer(t, { post(res) {
+        if (kind === "receipt") {
+          const body = JSON.parse(vectors.get("sale").responses.accepted.bodyUtf8);
+          body.event_version = "9007199254740994";
+          return send(res, 201, body);
+        }
+        send(res, Number(kind), { detail: "untrusted server detail" }, kind === "307" ? { location: "/trap" } : {});
+      } });
+      const binding = await enroll(remote);
+      const job = await enqueue(binding, "sale");
+      const refund = await enqueue(binding, "refund", job.jobId);
+      const events = [];
+      const instance = worker(t, binding, { onDiagnostic: event => events.push(event) });
+      instance.start();
+      await workState(binding, job, state);
+      assert.equal((await queue.getJob(binding.id, refund.jobId)).state, "waiting_dependency");
+      assert.equal(remote.posts.length, 1);
+      assert.equal((await queue.getJob(binding.id, job.jobId)).receipt, null);
+      assert.doesNotMatch(JSON.stringify(events), /untrusted server detail|synthetic-worker-key|fixture-order/u);
+      await instance.stop();
+    }
+  });
+
+  await t.test("reconcile committed and rolled-back permit acknowledgements with one POST", async t => {
+    for (const committed of [true, false]) {
+      const remote = await peer(t);
+      const binding = await enroll(remote);
+      const job = await enqueue(binding, "sale");
+      const inserted = [];
+      let injected = false;
+      const adapter = createPostgresStorage({ async connect() {
+        const client = await pool.connect();
+        let permitWrite = false;
+        return {
+          release: destroy => client.release(destroy),
+          async query(sql, parameters) {
+            if (sql.includes("INSERT INTO vat_durable.dispatch_attempt")) {
+              permitWrite = true;
+              inserted.push(parameters[4]);
+            }
+            if (sql === "COMMIT" && permitWrite && !injected) {
+              injected = true;
+              await client.query(committed ? "COMMIT" : "ROLLBACK");
+              throw new Error("synthetic lost acknowledgement");
+            }
+            return client.query(sql, parameters);
+          },
+        };
+      } });
+      const instance = worker(t, binding, {}, adapter);
+      instance.start();
+      await workState(binding, job, "delivered");
+      assert.equal(injected, true);
+      assert.equal(inserted.length, committed ? 1 : 2);
+      assert.equal(new Set(inserted).size, 1);
+      assert.equal(remote.posts.length, 1);
+      assert.equal(remote.preflights.length, 1);
+      assert.equal((await attempts(binding, job)).length, 1);
+      assert.equal((await observation(binding, job)).permits, 1);
+      await instance.stop();
+    }
+  });
+
+  await t.test("unverifiable or expired permits fail closed even before the lease expires", async t => {
+    for (const fault of ["unverifiable", "expired"]) {
+      const remote = await peer(t);
+      const binding = await enroll(remote);
+      const job = await enqueue(binding, "sale");
+      const adapter = {
+        ...storage,
+        async beginDispatch(...args) {
+          const permit = await storage.beginDispatch(...args);
+          assert.equal(permit.kind, "confirmed");
+          if (fault === "expired") {
+            await pool.query(`UPDATE vat_durable.dispatch_attempt SET granted_at=clock_timestamp()-interval '2 seconds',
+              send_until=clock_timestamp()-interval '1 second' WHERE id=$1`, [args[2].id]);
+          }
+          const { DurableError } = await import("@vat-engine/durable");
+          throw new DurableError("local_outcome_unknown");
+        },
+        reconcileDispatch(...args) {
+          if (fault === "unverifiable") throw new Error("synthetic primary unavailable");
+          return storage.reconcileDispatch(...args);
+        },
+      };
+      worker(t, binding, {}, adapter).start();
+      await workState(binding, job, "outcome_unknown");
+      assert.equal(remote.posts.length, 0);
+      assert.equal((await observation(binding, job)).permits, 1);
+      assert.deepEqual((await attempts(binding, job)).map(row => row.outcome), ["unknown"]);
+    }
+  });
+
+  await t.test("no replay after the approved window or Retry-After beyond job age", async t => {
+    const short = await peer(t, { post: res => res.destroy() });
+    const limited = await enroll(short);
+    const sale = await enqueue(limited, "sale");
+    const policy = continuation(limited, 350);
+    const first = worker(t, limited, { continuation: policy, pollMs: 1000 });
+    first.start();
+    await workState(limited, sale, "retry_scheduled");
+    await first.stop();
+    await delay(400);
+    worker(t, limited, { continuation: policy }).start();
+    await workState(limited, sale, "outcome_unknown");
+    assert.equal(short.posts.length, 1);
+
+    const deferred = await peer(t, { post: res => send(res, 429, {}, { "retry-after": "900" }) });
+    const bounded = await enroll(deferred);
+    const job = await enqueue(bounded, "sale");
+    worker(t, bounded).start();
+    await workState(bounded, job, "needs_attention");
+    assert.equal(deferred.posts.length, 1);
+  });
+
+  await t.test("POST budget stays charged across rejected attempts", async t => {
+    const remote = await peer(t, { post: res => send(res, 429, {}, { "retry-after": "0" }) });
+    const binding = await enroll(remote);
+    const job = await enqueue(binding, "sale");
+    worker(t, binding).start();
+    await workState(binding, job, "needs_attention");
+    const history = await attempts(binding, job);
+    assert.equal(remote.posts.length, execution.postPermits);
+    assert.equal(history.length, execution.postPermits);
+    assert.equal((await observation(binding, job)).permits, execution.postPermits);
+    assert.equal(history.every(row => row.outcome === "rejected"), true);
+    assert.equal(new Set(history.map(row => row.id)).size, execution.postPermits);
+  });
+
+  await t.test("shared concurrent slots deliver independent families and serialize revisions", async t => {
+    let unblock;
+    const release = new Promise(resolve => { unblock = resolve; });
+    const remote = await peer(t, { async post(res, text) {
+      if (text === vectors.get("sale").frozen.bodyUtf8) {
+        await release;
+        return reply(res, "sale");
+      }
+      if (text === vectors.get("sale-independent").frozen.bodyUtf8) {
+        await release;
+        return reply(res, "sale-independent");
+      }
+      assert.equal(text, vectors.get("sale-newer").frozen.bodyUtf8);
+      reply(res, "sale-newer");
+    } });
+    const binding = await enroll(remote);
+    const lower = await enqueue(binding, "sale");
+    const higher = await enqueue(binding, "sale-newer");
+    const independent = await enqueue(binding, "sale-independent");
+    worker(t, binding).start();
+    worker(t, binding).start();
+    try {
+      await waitFor(() => remote.posts.length === 2);
+      assert.equal((await observation(binding, higher)).state, "queued");
+      assert.equal((await observation(binding, lower)).state, "leased");
+      assert.equal((await observation(binding, independent)).state, "leased");
+      const { rows: [running] } = await pool.query(`SELECT j.lease_until,j.lease_owner AS owner,j.lease_epoch::text AS epoch,v.generation
+        FROM vat_durable.job j CROSS JOIN vat_durable.schema_version v WHERE j.id=$1`, [lower.jobId]);
+      const { lease_until, ...fence } = running;
+      const lease = { ...fence, bindingId: binding.id, jobId: lower.jobId };
+      const scope = { bindingIds: [binding.id], execution, continuation: undefined };
+      assert.equal(await storage.renew({ ...lease, generation: "00000000-0000-0000-0000-000000000001" }, scope), false);
+      assert.equal(await storage.finish({ ...lease, epoch: "0" }, scope, { kind: "pause", reason: "stopped" }), false);
+      await waitFor(async () => (await pool.query("SELECT lease_until>$2 AS renewed FROM vat_durable.job WHERE id=$1",
+        [lower.jobId, lease_until])).rows[0].renewed, 1100);
+    } finally {
+      unblock();
+    }
+    await workState(binding, higher, "delivered");
+    assert.equal(remote.posts.length, 3);
+  });
+
+  await t.test("OS process crash retains unknown dispatch and fences stale completion", async t => {
+    let releasePeer;
+    const held = new Promise(resolve => { releasePeer = resolve; });
+    const remote = await peer(t, { async post(res) { await held; if (!res.destroyed) reply(res, "sale"); } });
+    const binding = await enroll(remote);
+    const job = await enqueue(binding, "sale");
+    const child = spawn(process.execPath, ["process-worker.mjs", binding.id, database, JSON.stringify(execution)],
+      { stdio: "ignore" });
+    const exited = once(child, "exit");
+    let lease;
+    try {
+      await waitFor(() => remote.posts.length === 1);
+      const { rows: [row] } = await pool.query(`SELECT j.lease_owner AS owner,j.lease_epoch::text AS epoch,v.generation
+        FROM vat_durable.job j CROSS JOIN vat_durable.schema_version v WHERE j.id=$1`, [job.jobId]);
+      lease = { ...row, bindingId: binding.id, jobId: job.jobId };
+      assert.equal(child.kill("SIGKILL"), true);
+      assert.deepEqual(await exited, [null, "SIGKILL"]);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      releasePeer();
+    }
+    worker(t, binding).start();
+    await workState(binding, job, "outcome_unknown");
+    const scope = { bindingIds: [binding.id], execution, continuation: undefined };
+    assert.equal(await storage.finish(lease, scope, { kind: "pause", reason: "stopped" }), false);
+    assert.equal(await storage.renew(lease, scope), false);
+    assert.equal(remote.posts.length, 1);
+    assert.deepEqual((await attempts(binding, job)).map(row => row.outcome), ["unknown"]);
+  });
+
+  await t.test("bounded drain prevents a hanging credential resolver from ever sending", async t => {
+    const remote = await peer(t);
+    const binding = await enroll(remote);
+    const job = await enqueue(binding, "sale");
+    let entered = false;
+    let failureSignal;
+    const instance = worker(t, binding, { resolveCredential: async (_ref, signal) => {
+      entered = true;
+      failureSignal = signal;
+      return new Promise(() => {});
+    } });
+    instance.start();
+    await waitFor(() => entered);
+    const start = performance.now();
+    assert.deepEqual(await instance.stop(40), { drained: false });
+    assert.ok(performance.now() - start < 800);
+    assert.equal(failureSignal.aborted, true);
+    await workState(binding, job, "retry_scheduled");
+    assert.equal(remote.preflights.length, 0);
+    assert.equal(remote.posts.length, 0);
+  });
+
+  await t.test("corrupt version quarantines locally without resolving credentials", async t => {
+    const remote = await peer(t);
+    const binding = await enroll(remote);
+    const job = await enqueue(binding, "sale");
+    await pool.query("UPDATE vat_durable.job SET envelope=jsonb_set(envelope,'{envelopeVersion}','2') WHERE id=$1",
+      [job.jobId]);
+    worker(t, binding, { resolveCredential: async () => { throw new Error("unexpected resolution"); } }).start();
+    const result = await waitFor(async () => {
+      const observed = await observation(binding, job);
+      return observed.state === "quarantined" && observed;
+    });
+    assert.equal(result.reason, "unsupported_record");
+    assert.equal(result.preflights, 0);
+    assert.equal(remote.posts.length, 0);
+  });
+});

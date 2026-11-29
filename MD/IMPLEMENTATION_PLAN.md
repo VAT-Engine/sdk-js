@@ -1,6 +1,6 @@
 # VAT Engine SDK-JS — implementation plan
 
-**Status:** JS-00 through JS-07 verified · CORE-only Gate A accepted for `0.1.0-rc.3` · JS-08 accepted · JS-09 accepted · JS-10 in progress · 2026-11-29
+**Status:** JS-00 through JS-07 verified · CORE-only Gate A accepted for `0.1.0-rc.3` · JS-08 accepted · JS-09 accepted · JS-10 ready for review · 2026-11-29
 **Repository:** `VAT-Engine/sdk-js` · **Intended package:** `@vat-engine/sdk` (namespace pending)  
 **Requirements:** Approved Shared SDK Standard v1.0, reflected in the [public requirements extract](../contract/REQUIREMENTS.md) and the [pinned public contract](../contract/README.md).
 **Release model:** Independent Gate A for the direct HTTP client and Gate B for optional durable delivery, approved on 2026-11-28. Publication and hosted acceptance have separate evidence and authorization.
@@ -191,10 +191,28 @@ remain private npm candidates. Dispatch, automatic replay and destructive cleanu
 **Objective:** Deliver queued requests with verified authority, retries and dependencies.  
 **Dependencies:** JS-09 storage and applicable context contract from JS-04.
 
-- [ ] Explicit lifecycle/start/stop or drain; bounded concurrency, atomic claims and leases, crash recovery, per-attempt key resolution/verification; never auto-rebind after context change. Same-request assertion required; fail closed.
-- [ ] Only queue retries own scheduled attempts; prevent nested HTTP retry multiplication. Backoff/jitter, Retry-After, configured delivery horizon, circuit breaking/rate control and recovery; no busy loop.
-- [ ] Stable sale receipt/UUID resolution for linked refunds, ordered revisions and independent concurrency; preserve frozen request bytes after first dispatch. Do not auto-advance revision to bypass 409.
-**Acceptance:** lost remote acknowledgement yields original duplicate receipt; dependency chains drain after outage; invalid scope/context cannot send; no duplicate economic effects under tested replay semantics.
+- [x] Explicit lifecycle/start/stop or drain; bounded concurrency, atomic claims and leases, crash recovery, per-attempt key resolution/verification; never auto-rebind after context change. Same-request assertion required; fail closed.
+- [x] Only queue retries own scheduled attempts; prevent nested HTTP retry multiplication. Backoff/jitter, Retry-After, configured delivery horizon, circuit breaking/rate control and recovery; no busy loop.
+- [x] Stable sale receipt/UUID resolution for linked refunds, ordered revisions and independent concurrency; preserve frozen request bytes after first dispatch. Do not auto-advance revision to bypass 409.
+**Local acceptance evidence:** The archived packages passed 15 enqueue and 16 worker tests on
+PostgreSQL 18.7 with native HTTPS against disposable peers. The worker tests cover admission across
+two workers, independent families, ordered revisions, lease renewal, stale generation and epoch,
+bounded drain, exact int64 and byte transmission, strict account/environment/scope verification,
+retry budgets, Retry-After, redirect and 421 handling, and rejection of invalid receipts. Tests
+observe an OS worker-process crash, both SQL permit COMMIT outcomes with dropped acknowledgements,
+unavailable and expired permits, and zero POSTs after failed preflight.
+
+The synthetic continuation policy exercised a lost response followed by a restart. Three POSTs
+produced two synthetic effects. The replay used identical sale bytes, returned the original UUID as
+a duplicate, and the correction used that UUID. The default policy left ambiguity unresolved
+without a second POST. The approved fixture timing defaults were checked, and bounded fault tests
+used shorter configured values. PostgreSQL schema v2 holds worker metadata and leaves admitted
+intent v1 unchanged. Direct RC.3 reproduced its accepted archive SHA-256
+`e0ecfacd050d6a31269756e704bcc60562f23c9f42a2656b86b4bb457c76ec38`.
+
+The candidate awaits independent review. Hosted qualification and a deployment-specific
+continuation policy remain open for Gate B. JS-11 owns compaction, upgrade/rollback qualification
+and operational reconciliation. [Worker instructions](../packages/durable/README.md#run-the-worker)
 
 ### JS-11 — Failure handling, upgrades and operations
 
@@ -232,7 +250,7 @@ Each checklist records scope and acceptance. Update this table after each milest
 | JS-07 | Accepted | `0.1.0-rc.3` / [#20](https://github.com/VAT-Engine/sdk-js/pull/20) | Owner accepted CORE-only Gate A on 2026-11-29. The independently reviewed archive reproduced byte for byte from merged main. RC.1 and RC.2 retain their historical qualification records. [Final acceptance](GATE_A_EVIDENCE.md#final-owner-acceptance) |
 | JS-08 | Accepted | `7e946b79c35825137fa1632f03b6d8c532fc2643` / [#23](https://github.com/VAT-Engine/sdk-js/pull/23) | Reviewed tree and merged-main checks verified. All three P2 design findings are closed. Runtime guarantees require milestone-specific tests. Destructive cleanup is deferred to JS-11. |
 | JS-09 | Accepted | `2e671f4476cc3a4f5d63de6f8a9b591920272968` / [#24](https://github.com/VAT-Engine/sdk-js/pull/24) | Reviewed tree, security review and merged-main checks verified. All three JS-09 findings closed. |
-| JS-10 | In progress | — / — | Worker, dependency and lost-acknowledgement evidence pending. |
+| JS-10 | Ready for review | [Worker evidence](#js-10--worker-retries-and-dependencies) | PostgreSQL and controlled native HTTPS verification passed. Independent review and later Gate B qualification are pending. |
 | JS-11 | Planned | — / — | Failure handling, compatibility and recovery evidence pending. |
 | JS-12 | Planned | — / — | Gate B acceptance, pilot and release authorization pending. |
 

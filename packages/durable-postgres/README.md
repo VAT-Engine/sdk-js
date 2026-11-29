@@ -1,7 +1,7 @@
 # VAT Engine Durable PostgreSQL adapter
 
 Run the explicit `await storage.migrate()` with the consuming application's migration role against
-an application-owned PostgreSQL 18 database. Schema `vat_durable` version 1 requires UTF-8, a single
+an application-owned PostgreSQL 18 database. Schema `vat_durable` version 2 requires UTF-8, a single
 authoritative primary, logged tables, `fsync=on`, `full_page_writes=on` and
 `synchronous_commit=on`. Use a separate runtime role with schema USAGE, SELECT on all adapter
 relations, INSERT on binding, series, series_order and job, and the minimum column UPDATE privileges
@@ -88,5 +88,23 @@ preserved for reconciliation. Use scoped
 application storage, network/TLS settings, encrypted backups and restricted access for business facts.
 
 From the SDK repository, install the locked root tooling with `npm ci --ignore-scripts`, then run
-`bash scripts/test-durable.sh`. The test runner starts its own disposable PostgreSQL 18 instance and
-uses independently installed npm archives.
+`bash scripts/test-durable.sh`. The test runner starts a disposable PostgreSQL 18 instance and
+controlled HTTPS peers. It uses independently installed npm archives and a disposable test
+certificate generated with OpenSSL.
+
+## Worker storage
+
+Run the explicit migration before starting workers. Version 2 adds lease, attempt and scheduling
+state to the existing records while preserving immutable enqueue bytes. Stop existing processes
+during the migration. Mixed-version operation, production rollback and backup recovery are
+separate qualifications.
+
+The worker uses the adapter outside application transactions. Supply the same execution limits
+across workers of the logical queue. The first claim persists the limits, and incompatible
+settings cause further claims by that worker to fail closed. Use audited migration and runtime
+roles. In addition to enqueue permissions, the worker runtime needs to read the binding, job,
+ordering and receipt relations, lock generation and family rows, and update execution, attempt
+and receipt records through the adapter. The worker holds no connection across credential
+resolution, retry delay or HTTP. PostgreSQL time controls lease expiry, due work and send
+permits, while the worker also enforces its own monotonic invocation deadline.
+[PostgreSQL row locking](https://www.postgresql.org/docs/18/sql-select.html)

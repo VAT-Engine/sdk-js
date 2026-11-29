@@ -1,5 +1,5 @@
 // Version 1 is installed in a single PostgreSQL transaction.
-export const schemaVersion = 1;
+export const schemaVersion = 2;
 
 export const migrationV1 = `
 CREATE SCHEMA vat_durable;
@@ -76,4 +76,55 @@ CREATE TABLE vat_durable.receipt (
   FOREIGN KEY (binding_id, job_id) REFERENCES vat_durable.job (binding_id, id),
   CHECK ((http_status = 200 AND result = 'duplicate') OR (http_status = 201 AND result = 'imported'))
 );
+`;
+
+// Worker metadata is additive. Existing immutable envelopes and admission keys stay in place.
+export const migrationV2 = `
+ALTER TABLE vat_durable.job
+  DROP CONSTRAINT job_state_check,
+  ADD CHECK (state IN ('queued','waiting_dependency','leased','retry_scheduled','needs_attention',
+    'delivered','outcome_unknown','quarantined')),
+  ADD COLUMN lease_owner uuid,
+  ADD COLUMN lease_until timestamptz,
+  ADD COLUMN lease_epoch bigint NOT NULL DEFAULT 0 CHECK (lease_epoch >= 0),
+  ADD COLUMN preflights integer NOT NULL DEFAULT 0 CHECK (preflights >= 0),
+  ADD COLUMN preflight_epoch bigint NOT NULL DEFAULT 0 CHECK (preflight_epoch >= 0),
+  ADD COLUMN permits integer NOT NULL DEFAULT 0 CHECK (permits >= 0),
+  ADD COLUMN retry_ordinal integer NOT NULL DEFAULT 0 CHECK (retry_ordinal >= 0),
+  ADD COLUMN next_due_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  ADD COLUMN uncertain boolean NOT NULL DEFAULT false,
+  ADD COLUMN first_permit_at timestamptz,
+  ADD COLUMN continuation_id text CHECK (continuation_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$'),
+  ADD COLUMN continuation_until timestamptz,
+  ADD COLUMN worker_reason text CHECK (worker_reason IN ('binding_rejected','preflight_unavailable','rate_limited',
+    'circuit_open','remote_rejected','receipt_unverifiable','dispatch_unknown','stopped','permit_unverifiable',
+    'predecessor_pending','budget_exhausted','corrupt_record','unsupported_record')),
+  ADD CHECK ((lease_owner IS NULL) = (lease_until IS NULL)),
+  ADD CHECK ((state = 'leased') = (lease_owner IS NOT NULL)),
+  ADD CHECK ((continuation_id IS NULL) = (continuation_until IS NULL));
+
+CREATE INDEX job_due ON vat_durable.job (binding_id, next_due_at, enqueued_at, id)
+  WHERE state IN ('queued','waiting_dependency','leased','retry_scheduled');
+
+CREATE TABLE vat_durable.worker_configuration (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  execution jsonb CHECK (jsonb_typeof(execution) = 'object')
+);
+INSERT INTO vat_durable.worker_configuration DEFAULT VALUES;
+
+CREATE TABLE vat_durable.dispatch_attempt (
+  binding_id uuid NOT NULL,
+  job_id uuid NOT NULL,
+  generation uuid NOT NULL,
+  lease_epoch bigint NOT NULL CHECK (lease_epoch > 0),
+  id uuid NOT NULL UNIQUE,
+  lease_owner uuid NOT NULL,
+  request_digest text NOT NULL CHECK (request_digest ~ '^[0-9a-f]{64}$'),
+  granted_at timestamptz NOT NULL,
+  send_until timestamptz NOT NULL CHECK (send_until > granted_at),
+  outcome text NOT NULL DEFAULT 'pending' CHECK (outcome IN ('pending','unknown','accepted','rejected')),
+  PRIMARY KEY (binding_id, job_id, generation, lease_epoch),
+  FOREIGN KEY (binding_id, job_id) REFERENCES vat_durable.job (binding_id, id)
+);
+UPDATE vat_durable.schema_version SET version = 2 WHERE singleton AND version = 1;
 `;
