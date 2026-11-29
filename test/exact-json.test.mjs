@@ -7,7 +7,13 @@ import { decodeJson, decodeRequestJson, decodeResponseJson, encodeJson, encodeRe
 import { operations, schemas } from "../dist/generated/wire.js";
 import { toInt64 } from "../dist/index.js";
 
-const fixtures = JSON.parse(readFileSync(new URL("../contract/fixtures/cases.json", import.meta.url), "utf8"));
+const fixtureText = readFileSync(new URL("../contract/fixtures/cases.json", import.meta.url), "utf8");
+const fixtures = JSON.parse(fixtureText, (_name, value, context) => {
+  if (typeof value === "number" && !Number.isSafeInteger(value) && /^-?\d+$/u.test(context.source)) {
+    return BigInt(context.source);
+  }
+  return value;
+});
 const json = "application/json";
 const min = -(1n << 63n);
 const max = (1n << 63n) - 1n;

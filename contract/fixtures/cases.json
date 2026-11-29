@@ -869,7 +869,64 @@
       "sdkExpectation": {}
     },
     {
-      "assertions": [],
+      "assertions": [
+        {
+          "decimalDigits": "41",
+          "jsonType": "int64",
+          "message": "response",
+          "pointer": "/items/0/exports/0/id"
+        },
+        {
+          "decimalDigits": "9007199254740991",
+          "jsonType": "int64",
+          "message": "response",
+          "pointer": "/items/0/exports/1/id"
+        },
+        {
+          "decimalDigits": "9007199254740993",
+          "jsonType": "int64",
+          "message": "response",
+          "pointer": "/items/0/exports/2/id"
+        },
+        {
+          "decimalDigits": "9223372036854775807",
+          "jsonType": "int64",
+          "message": "response",
+          "pointer": "/items/0/exports/3/id"
+        }
+      ],
+      "description": "Locked export records carry exact signed int64 identifiers for the download operation.",
+      "exchanges": [
+        {
+          "auth": {
+            "environment": "production",
+            "scope": "read-only"
+          },
+          "request": {
+            "headers": {
+              "X-API-Key": "fixture-only-api-key"
+            }
+          },
+          "response": {
+            "body": "{\"scheme_type\":\"union_oss\",\"items\":[{\"id\":11,\"scheme_type\":\"union_oss\",\"period_kind\":\"quarter\",\"period_key\":\"2026-Q1\",\"period_start\":\"2026-01-01\",\"period_end\":\"2026-03-31\",\"due_date\":\"2026-04-30\",\"member_state_identification\":\"DE\",\"return_currency\":\"EUR\",\"status\":\"locked\",\"filing_status\":\"ready\",\"filing_status_detail\":\"Synthetic locked export\",\"nil_return_eligible\":false,\"total_source_event_count\":1,\"included_source_event_count\":1,\"excluded_source_event_count\":0,\"warning_count\":0,\"jurisdiction_count\":1,\"taxable_amount_minor\":1000,\"vat_amount_minor\":190,\"locked_at\":\"2026-04-15T09:30:00Z\",\"export_count\":4,\"exports\":[{\"id\":41,\"export_kind\":\"union_oss_quarterly_summary_locked\",\"export_format\":\"json\",\"export_version\":1,\"filename\":\"locked-export.json\",\"content_type\":\"application/json\",\"sha256_hex\":\"35d90d762ca3a4f9157b7344d344e3d0cce54c97ddaa97e686b600ac867b3bb7\",\"byte_size\":68,\"status\":\"available\",\"created_at\":\"2026-04-15T09:30:00Z\"},{\"id\":9007199254740991,\"export_kind\":\"union_oss_quarterly_summary_locked\",\"export_format\":\"json\",\"export_version\":1,\"filename\":\"locked-export.json\",\"content_type\":\"application/json\",\"sha256_hex\":\"35d90d762ca3a4f9157b7344d344e3d0cce54c97ddaa97e686b600ac867b3bb7\",\"byte_size\":68,\"status\":\"available\",\"created_at\":\"2026-04-15T09:30:00Z\"},{\"id\":9007199254740993,\"export_kind\":\"union_oss_quarterly_summary_locked\",\"export_format\":\"json\",\"export_version\":1,\"filename\":\"locked-export.json\",\"content_type\":\"application/json\",\"sha256_hex\":\"35d90d762ca3a4f9157b7344d344e3d0cce54c97ddaa97e686b600ac867b3bb7\",\"byte_size\":68,\"status\":\"available\",\"created_at\":\"2026-04-15T09:30:00Z\"},{\"id\":9223372036854775807,\"export_kind\":\"union_oss_quarterly_summary_locked\",\"export_format\":\"json\",\"export_version\":1,\"filename\":\"locked-export.json\",\"content_type\":\"application/json\",\"sha256_hex\":\"35d90d762ca3a4f9157b7344d344e3d0cce54c97ddaa97e686b600ac867b3bb7\",\"byte_size\":68,\"status\":\"available\",\"created_at\":\"2026-04-15T09:30:00Z\"}]}]}",
+            "media": "application/json",
+            "status": 200
+          }
+        }
+      ],
+      "id": "locked-export-int64-records",
+      "operation": "GET /v1/reports/locked-return-periods/union-oss"
+    },
+    {
+      "assertions": [
+        {
+          "decimalDigits": "9223372036854775807",
+          "jsonType": "int64",
+          "message": "exchange",
+          "pointer": "/request/path/exportID",
+          "step": 1
+        }
+      ],
       "description": "An immutable JSON export is a byte stream, including formatting.",
       "exchanges": [
         {
@@ -889,6 +946,25 @@
             "media": "application/json",
             "sha256": "35d90d762ca3a4f9157b7344d344e3d0cce54c97ddaa97e686b600ac867b3bb7",
             "status": 200
+          }
+        },
+        {
+          "auth": {
+            "environment": "production",
+            "scope": "read-only"
+          },
+          "request": {
+            "headers": {
+              "X-API-Key": "fixture-only-other-tenant-key"
+            },
+            "path": {
+              "exportID": 9223372036854775807
+            }
+          },
+          "response": {
+            "body": "{\"error\":\"locked_return_export_not_found\",\"detail\":\"locked return export was not found\"}",
+            "media": "application/json",
+            "status": 404
           }
         }
       ],

@@ -45,7 +45,7 @@ Subsequent DEVELOP qualification verified strict preflight, account and environm
 
 The hosted acceptance receipt references the qualification manifest. It requires the exact SDK, API and contract identities, authorized scopes and rotation controls, SDK dispatch counters, backend before/after effects and successful business and job controls.
 
-## Current 0.1.0-rc.2 qualification
+## Historical 0.1.0-rc.2 qualification
 
 On 2026-11-28 the canonical CORE artifact returned HTTP 200 with SHA-256 `968ad8804d7ef5a1192548015b31c90a3fc14b6a08c677708f51fc7ef52ecc95`. The comparison found two updated filing operations and one added response component. The operation set, existing schemas, replay policy and numeric mappings are unchanged. Both fixtures now assert HTTP 403, `sandbox_filing_unavailable` and the required detail. [Canonical OpenAPI](https://vat-engine.app/openapi.yaml) · [Verified manifest](../contract/manifest.json)
 
@@ -68,3 +68,13 @@ A separate reviewer installed the exact `rc.2` tarball in a clean standalone pro
 Independent review identified a confirmed P2 Gate A blocker. Locked Union OSS export records declare their identifier as `int64`, while the download path parameter is an integer without that format. The backend accepts positive signed 64-bit identifiers. RC.2 rejects values above JavaScript's safe integer range before dispatch under the pinned contract. The owner rejected RC.2 as the final candidate and retained it as historical qualification evidence. [Download example](../README.md#export-downloads) · [Pinned OpenAPI](../contract/openapi.yaml)
 
 The CORE-only hosted acceptance scope remains approved. Gate A requires the corrected canonical OpenAPI, a separately synchronized RC.3, independent review of the changed download scenario against the final archive, and final owner approval. Registry namespace ownership and first publication approval remain separate. A future release requires a release-only trusted publisher. [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
+
+## 0.1.0-rc.3 qualification
+
+On 2026-11-29 the canonical CORE artifact returned HTTP 200 with SHA-256 `55486627750498566b07bfb09941ffaea5772fe06657879ce6793c86f8d0502e`. Production health and readiness passed on the reviewed deployment. Anonymous requests to Auth Context and the protected locked export route returned the expected authentication error. DEVELOP read-only tests on the corrected release accepted two exact positive IDs above the safe integer range through to artifact lookup and rejected overflow, zero and negative IDs. [Canonical OpenAPI](https://vat-engine.app/openapi.yaml) · [Verified manifest](../contract/manifest.json)
+
+The operation set remains at 55. The locked Union OSS export download parameter has the only wire change. It is a signed `int64` with a minimum of 1 and maximum of 9223372036854775807. The response schema, auth policy, replay policy and media handling retain the reviewed behavior. Two offline assemblies matched byte for byte. The synthetic corpus covers 23 cases, 35 exchanges, 964 local references and 14 supply reference cases.
+
+The record-to-download regression passes the returned `bigint` directly, asserts the exact URL and credential at dispatch, checks tenant denial, verifies the original artifact against record digest and length, and rejects invalid identifiers before dispatch. Previously accepted hosted calculation, supply replay and context-rejection evidence apply to their unchanged operations. The independent RC.3 consumer review and owner acceptance must refer to the same final archive SHA-256. Gate A remains pending.
+
+Local verification on Node 26.13.1 passed 162 SDK tests, seven contract tooling tests, deterministic generation, lint, type checking, and the 35-file package allowlist with packed ESM, CommonJS and TypeScript consumers. The candidate archive SHA-256 is `e0ecfacd050d6a31269756e704bcc60562f23c9f42a2656b86b4bb457c76ec38`. Review the CI results for the candidate revision and bind independent acceptance to this digest.

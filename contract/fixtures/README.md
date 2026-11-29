@@ -8,4 +8,6 @@
 - `assertions` target request/response JSON or the full exchange. They use a JSON Pointer and a zero-based step. `sameAsStep` compares with an earlier exchange. `sdkExpectation` describes outcomes for future SDK transport or worker tests. The offline verifier checks fixture data, and runtime tests later demonstrate the SDK behavior.
 - `supplyReferenceCases` test required and optional references, Go-compatible trimming, invalid UTF-8/NUL and the normalized 160-byte boundary. Apply this normalization and byte validation before schema validation and deduplication. A normalized empty optional reference denotes absence.
 
+The locked export record fixture preserves int64 IDs above JavaScript's safe integer range, including the signed maximum. The paired download examples cover immutable artifact bytes and the contracted missing-artifact response for another tenant.
+
 Both sandbox filing denial fixtures assert HTTP 403, `sandbox_filing_unavailable`, and the required `detail` from the pinned public OpenAPI. The lock and mark-filed operations retain their operational-only policy.
