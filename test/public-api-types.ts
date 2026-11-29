@@ -1,3 +1,4 @@
+import { createHttpTransport, createVatClient, prepareDownload } from "../src/index.js";
 import type { ApiInput, ApiMethodName, ApiResult, Int64Input, VatClient } from "../src/index.js";
 
 type Equal<L, R> = (<T>() => T extends L ? 1 : 2) extends (<T>() => T extends R ? 1 : 2) ? true : false;
@@ -24,6 +25,7 @@ export type PublicDeclarations = [
   Check<Equal<ApiInput<"reports.downloadLockedUnionOssExport">["path"]["exportID"], Int64Input>>,
   Check<Equal<ApiResult<"reports.downloadLockedUnionOssExport">["data"], Uint8Array>>,
   Check<Equal<ApiResult<"transactions.export">["kind"], "bytes">>,
+  Check<Equal<Extract<keyof ApiResult<"transactions.export">, "bytes">, never>>,
   Check<Equal<ApiResult<"reports.exportUnionOssQuarterlySummary">["kind"], "bytes" | "json">>,
   Check<Equal<ApiResult<"auth.startAgentRegistration">["metadata"]["status"], 202>>,
   Check<Equal<NonNullable<ApiInput<"customerVat.listEvents">["query"]>["pending_only"], boolean | undefined>>,
@@ -60,6 +62,24 @@ export function callingConventions(client: VatClient) {
 
 export function downloadReturnedExport(client: VatClient, record: LockedExport) {
   return client.reports.downloadLockedUnionOssExport({ path: { exportID: record.id } });
+}
+
+export async function boundedCsvDownload(apiKey: string) {
+  const maxResponseBytes = 8 * 1024 * 1024;
+  const client = createVatClient({ apiKey, maxResponseBytes });
+  const transport = createHttpTransport({ apiKey, maxResponseBytes });
+  const query = { from: "2026-01-01", to: "2026-01-31" };
+  const csv = await client.transactions.export({ query, deadlineMs: 30_000 });
+  const kind: "bytes" = csv.kind;
+  const data: Uint8Array = csv.data;
+  const prepared = await prepareDownload(csv);
+  const bytes: Uint8Array = prepared.bytes;
+
+  // @ts-expect-error Named operations use the response size limit configured on the client.
+  await client.transactions.export({ query, maxResponseBytes });
+  // @ts-expect-error Low-level requests use the response size limit configured on the transport.
+  await transport.request("GET /v1/transactions/export", { query, maxResponseBytes });
+  return { kind, data, bytes };
 }
 
 export type NamedResults = { [Name in ApiMethodName]: ApiResult<Name>["metadata"]["status"] };

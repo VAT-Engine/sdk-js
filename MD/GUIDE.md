@@ -66,6 +66,17 @@ accounts on a test deployment. Sandbox data stays separate.
 Keep API keys and claim tokens in secret storage and inject them only into a trusted server
 process. Never put keys in browser code, URL parameters or diagnostic events.
 
+## Configure response limits and call controls
+
+Set `maxResponseBytes` as a constructor option on `createVatClient()` or `createHttpTransport()`.
+The limit applies after HTTP decompression and accepts positive integer byte counts up to
+128 MiB. The default is 16 MiB. Individual calls accept `signal`, `timeoutMs` and `deadlineMs`.
+Configure `retry` on `createVatClient()`.
+
+Binary and CSV responses expose `kind: "bytes"` and `data: Uint8Array`.
+Pass the original attachment response to `prepareDownload()` to get the prepared download's
+`bytes`. See the [bounded CSV example](../README.md#export-downloads).
+
 ## Establish strict context protection
 
 Enroll the exact deployment URL, opaque context ID and environment through an independently
@@ -83,8 +94,9 @@ export function strictClient(binding: TrustedContextBinding, apiKey: string) {
 ```
 
 The SDK rejects mismatched account, environment, denied scope or unverified context before
-business dispatch. The API independently checks the supplied context assertion for supported
-operations. Without strict mode, an otherwise valid key for an unintended account can still
+business dispatch. It supplies `X-VAT-Expected-Context` automatically for protected requests.
+Leave that header out of call options in strict mode. The API independently checks the assertion
+for supported operations. Without strict mode, an otherwise valid key for an unintended account can still
 authorize an operation in that account. Prefer a separate client per bound tenant.
 
 Call `rotateApiKey(replacement)` to select a candidate for future invocations. Strict verification

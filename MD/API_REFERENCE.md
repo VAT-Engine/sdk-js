@@ -4,7 +4,13 @@ Generated from the pinned public CORE contract, operation catalog and JS method 
 
 All 55 methods in 14 modules. The examples use synthetic inputs and an existing `VatClient`. Replace example identifiers with records from the same account, data environment and deployment. A valid request shape still requires the stated business evidence and authority.
 
-Call options also accept `signal`, `timeoutMs`, `deadlineMs` and `maxResponseBytes`. Authentication and trusted assertions are supplied by the client. A successful result has `kind`, `data` and `metadata`; an attachment may also expose `bytes`. Metadata carries HTTP status, request ID, data environment, rate limits, Retry-After and selected content headers when available. HTTP failures raise `VatTransportError` and uncertain writes can raise `UnknownOutcomeError`.
+Per-call controls are `signal`, `timeoutMs` and `deadlineMs`. Set `maxResponseBytes` as a constructor option on `createVatClient()` or `createHttpTransport()`. The limit applies after HTTP decompression and accepts positive integer byte counts up to 128 MiB. The default is 16 MiB. Configure `retry` on `createVatClient()`.
+
+Strict context protection supplies `X-VAT-Expected-Context` automatically for protected requests. Leave that header out of call options in strict mode.
+
+Binary and CSV responses expose `kind: "bytes"` and `data: Uint8Array`. Structured JSON responses expose `kind: "json"` and typed `data`. Pass the original attachment response to `prepareDownload()` to obtain its original artifact in the prepared download's `bytes` property.
+
+Response `metadata` carries HTTP status, request ID, data environment, rate limits, Retry-After and selected content headers when available. HTTP failures raise `VatTransportError`. Uncertain writes can raise `UnknownOutcomeError`.
 
 [Setup and security](GUIDE.md) · [Business examples and prerequisites](WORKFLOWS.md) · [OpenAPI schemas](../contract/openapi.yaml) · [Operation catalog](../contract/operations.json)
 

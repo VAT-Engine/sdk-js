@@ -65,7 +65,7 @@ const health = await transport.request("GET /health");
 
 The transport accepts exact method and path templates from the pinned CORE contract. It defaults to `https://api.vat-engine.app` and accepts an explicitly configured HTTPS deployment, including a base path. For local HTTP tests, pass `allowInsecureLoopback: true` and use `127.0.0.1` or `[::1]`. Use server-side configuration for `apiKey`. It is attached only to operations that declare API-key authentication. The low-level transport invokes Fetch once per SDK call and blocks HTTP redirects.
 
-`timeoutMs` covers the Fetch invocation through the response body. `deadlineMs` covers the whole call, including request preparation. Both default to 30 seconds, and a request may pass an `AbortSignal`. The response is buffered up to `maxResponseBytes`, which defaults to 16 MiB after HTTP decompression. Binary and CSV artifacts return a `Uint8Array` in the `bytes` result. Treat server-provided filenames as data and choose the local destination yourself.
+`timeoutMs` covers the Fetch invocation through the response body. `deadlineMs` covers the whole call, including request preparation. Both default to 30 seconds, and a request may pass an `AbortSignal`. Set `maxResponseBytes` as a constructor option on `createVatClient()` or `createHttpTransport()`. The limit applies after HTTP decompression and accepts positive integer byte counts up to 128 MiB. The default is 16 MiB.
 
 `VatTransportError` exposes a stable `kind` and the received HTTP status when available. Call `getServerError()` or `getResponseMetadata()` when the application needs the server-provided fields. These fields may contain sensitive information. The error message, stack, inspection and JSON serialization omit them. An injected Fetch implementation must honor manual redirects and maintain TLS verification.
 
@@ -73,7 +73,7 @@ The transport accepts exact method and path templates from the pinned CORE contr
 
 Use `createVatClient()` for the context-aware client. `getAuthContext()` explicitly reads the authenticated context. Ordinary mode leaves scope, environment and assertion decisions to the API. A valid key for an unintended account can still authorize writes in ordinary mode.
 
-To opt in to strict context protection, supply `strictContext: { baseUrl, contextId, environment }` from independent, trusted enrollment. The binding includes the exact deployment base path. Supply the candidate API key separately. The SDK checks the candidate with the context endpoint before each protected dispatch, compares its context, environment and scope, then sends the trusted assertion with the operation. A failed preflight sends zero business requests. The separate assertion is evaluated by the API when it receives a request. The accepted Gate A evidence records SDK-side zero dispatch and backend-side zero business effects independently for the tested CORE scenarios.
+To opt in to strict context protection, supply `strictContext: { baseUrl, contextId, environment }` from independent, trusted enrollment. The binding includes the exact deployment base path. Supply the candidate API key separately. The SDK checks the candidate with the context endpoint before each protected dispatch, compares its context, environment and scope, then supplies `X-VAT-Expected-Context` automatically. Leave that header out of call options in strict mode. A failed preflight sends zero business requests. The separate assertion is evaluated by the API when it receives a request. The accepted Gate A evidence records SDK-side zero dispatch and backend-side zero business effects independently for the tested CORE scenarios.
 
 `rotateApiKey()` selects a candidate for subsequent calls. Strict mode verifies that candidate before protected use. In-flight calls keep their original key, destination, semantic headers and exact body bytes. `revokeApiKey()` cancels active local use of current and previous keys and clears the current key. Server-side revocation is a separate action.
 
@@ -124,17 +124,22 @@ For transactions, an omitted or null `next_cursor` ends the scan. Supplies requi
 
 ## Export downloads
 
-```js
-import { prepareDownload } from "@vat-engine/sdk";
+Use your server-side `apiKey` to configure a client for downloads.
 
-const csv = await client.transactions.export({
+```ts
+import { createVatClient, prepareDownload } from "@vat-engine/sdk";
+
+const exportClient = createVatClient({ apiKey, maxResponseBytes: 8 * 1024 * 1024 });
+const csv = await exportClient.transactions.export({
   query: { from: "2026-01-01", to: "2026-01-31" },
+  deadlineMs: 30_000,
 });
+const csvData: Uint8Array = csv.data;
 const { bytes, filename, sha256Hex } = await prepareDownload(csv);
 // Send or store the bytes in an application-controlled destination.
 ```
 
-Pass the original SDK response to `prepareDownload`. It returns the exact artifact bytes even for structured JSON exports with typed `data`. The helper returns a SHA-256 digest and byte size for every download. To verify an immutable locked artifact, use the digest and size from the matching export record.
+Binary and CSV responses expose `kind: "bytes"` and `data: Uint8Array`. Pass the original SDK response to `prepareDownload()` to obtain the prepared download's `bytes`, including the original bytes of structured JSON exports. The helper returns a SHA-256 digest and byte size for every download. Treat the filename as a suggestion and choose the local destination yourself. To verify an immutable locked artifact, use the digest and size from the matching export record.
 
 ```js
 const response = await client.reports.downloadLockedUnionOssExport({ path: { exportID: record.id } });
