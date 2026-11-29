@@ -1,5 +1,5 @@
 // Version 1 is installed in a single PostgreSQL transaction.
-export const schemaVersion = 4;
+export const schemaVersion = 5;
 
 export const migrationV1 = `
 CREATE SCHEMA vat_durable;
@@ -172,4 +172,24 @@ CREATE TABLE vat_durable.operator_action (
 );
 UPDATE vat_durable.schema_version SET version = 4, generation = gen_random_uuid()
 WHERE singleton AND version = 3;
+`;
+
+// Retain previously detected quarantine holds when upgrading from v4.
+export const migrationV5 = `
+CREATE TABLE vat_durable.admission_guard (
+  binding_id uuid PRIMARY KEY REFERENCES vat_durable.binding (id),
+  held boolean NOT NULL DEFAULT false
+);
+INSERT INTO vat_durable.admission_guard (binding_id, held)
+SELECT b.id, EXISTS (SELECT FROM vat_durable.job j
+  WHERE j.binding_id=b.id AND j.state='quarantined') FROM vat_durable.binding b;
+ALTER TABLE vat_durable.operator_action
+  DROP CONSTRAINT operator_action_kind_check,
+  DROP CONSTRAINT operator_action_check,
+  ADD CHECK (kind IN ('retry','reconcile','quarantine','compact','begin_restore','review_restore','complete_restore',
+    'release_admission')),
+  ADD CHECK (CASE WHEN kind='release_admission' THEN binding_id IS NOT NULL AND job_id IS NULL
+    ELSE (binding_id IS NULL) = (job_id IS NULL) END);
+UPDATE vat_durable.schema_version SET version = 5, generation = gen_random_uuid()
+WHERE singleton AND version = 4;
 `;

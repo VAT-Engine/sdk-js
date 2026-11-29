@@ -3,6 +3,7 @@ import type {
   DurableOperations, OperationalJob, OperationTarget, OperatorAction, ReceiptAttempt, StoredJob, TrustedBinding,
 } from "@vat-engine/durable/storage";
 import type { PostgresClient } from "./index.js";
+import { admissionHeld, holdAdmission } from "./admission-guard.js";
 import { schemaVersion } from "./migration.js";
 import { receiptTimestampFormat, recordReceipt } from "./worker-commands.js";
 
@@ -49,7 +50,7 @@ async function one<Row>(client: PostgresClient, sql: string, values?: unknown[])
 }
 
 async function audit(client: PostgresClient, action: OperatorAction, kind: string,
-  key: [string, string] | null, details: object = {}): Promise<boolean> {
+  key: [string, string | null] | null, details: object = {}): Promise<boolean> {
   const { actionId, actorId, evidenceId } = action;
   const bindingId = key?.[0] ?? null;
   const jobId = key?.[1] ?? null;
@@ -83,7 +84,8 @@ const statusColumns = `j.id AS "jobId", j.state,
   CASE WHEN NOT j.restore_review AND j.state IN ('queued','retry_scheduled')
     THEN to_char(j.next_due_at AT TIME ZONE 'UTC', '${receiptTimestampFormat}') END AS "nextDueAt"`;
 
-export function operations(transaction: Transaction, findBinding: ReadBinding, findJob: ReadJob): DurableOperations {
+export function operations(transaction: Transaction, findBinding: ReadBinding, findJob: ReadJob,
+  verifyAdmissionRecords: (client: PostgresClient, binding: TrustedBinding) => Promise<void>): DurableOperations {
   // Match the worker's lock order: generation was acquired by the transaction, followed by family and job.
   async function lockTarget(client: PostgresClient, key: [string, string]) {
     if (!await one(client, `SELECT f.id FROM vat_durable.job j JOIN vat_durable.series s
@@ -144,30 +146,36 @@ export function operations(transaction: Transaction, findBinding: ReadBinding, f
       return transaction(async client => {
         if (!await findBinding(client, bindingId)) throw new DurableError("binding_not_found");
         const rows = (await client.query(`WITH batch AS (
-          SELECT state, worker_reason, lease_until, restore_review, uncertain, id
+          SELECT state, worker_reason, lease_until, restore_review, uncertain, id, enqueued_at
           FROM vat_durable.job WHERE binding_id=$1 ORDER BY id LIMIT $2 + 1
         ), sample AS (SELECT * FROM batch ORDER BY id LIMIT $2)
         SELECT state, (SELECT count(*) > $2 FROM batch) AS truncated, count(*)::int AS total,
           count(*) FILTER (WHERE state='needs_attention' AND worker_reason='remote_rejected')::int AS permanent,
           count(*) FILTER (WHERE (uncertain AND state<>'delivered') OR restore_review OR state='quarantined')::int AS reconciliation,
-          count(*) FILTER (WHERE state='leased' AND lease_until>clock_timestamp())::int AS active
+          count(*) FILTER (WHERE state='leased' AND lease_until>statement_timestamp())::int AS active,
+          CASE WHEN state<>'delivered' THEN
+            floor(least(9007199254740991, greatest(0, extract(epoch FROM statement_timestamp()-min(enqueued_at))*1000)))
+          END::float8 AS age
         FROM sample GROUP BY state`, [bindingId, scanLimit])).rows as {
-          state: PublicState; truncated: boolean; total: number; permanent: number; reconciliation: number; active: number;
+          state: PublicState; truncated: boolean; total: number; permanent: number; reconciliation: number; active: number; age: number | null;
         }[];
         const states: Partial<Record<PublicState, number>> = {};
         let sampled = 0;
         let permanentFailures = 0;
         let requiresReconciliation = 0;
         let activeLeases = 0;
+        let oldestPendingAgeMs: number | null = null;
         for (const row of rows) {
           states[row.state] = row.total;
           sampled += row.total;
           permanentFailures += row.permanent;
           requiresReconciliation += row.reconciliation;
           activeLeases += row.active;
+          if (row.age !== null) oldestPendingAgeMs = Math.max(oldestPendingAgeMs ?? 0, row.age);
         }
-        return { states, sampled, permanentFailures, requiresReconciliation, activeLeases,
-          truncated: rows[0]?.truncated ?? false, dispatchPaused: await recovery(client) !== null };
+        return { states, sampled, permanentFailures, requiresReconciliation, activeLeases, oldestPendingAgeMs,
+          truncated: rows[0]?.truncated ?? false, dispatchPaused: await recovery(client) !== null,
+          admissionHeld: await admissionHeld(client, bindingId) };
       });
     },
     async retry(input, operator) {
@@ -239,6 +247,7 @@ export function operations(transaction: Transaction, findBinding: ReadBinding, f
       const action = snapshotAction(operator);
       const key = target(input);
       return transaction(async client => {
+        await admissionHeld(client, key[0], "update");
         const { row, binding, job } = await lockTarget(client, key);
         if (!await audit(client, action, "quarantine", key)) return;
         if (row.activeLease) invalid();
@@ -251,11 +260,26 @@ export function operations(transaction: Transaction, findBinding: ReadBinding, f
           reason = error.code;
         }
         if (!reason) invalid();
+        await holdAdmission(client, key[0]);
         const unknown = await client.query(`UPDATE vat_durable.dispatch_attempt SET outcome='unknown'
           WHERE (binding_id,job_id)=($1,$2) AND outcome='pending' RETURNING id`, key);
         await client.query(`UPDATE vat_durable.job SET state='quarantined', uncertain=uncertain OR $3,
           lease_owner=NULL, lease_until=NULL, manual_until=NULL, manual_request_sha256=NULL, worker_reason=$4
           WHERE (binding_id,id)=($1,$2)`, [...key, unknown.rows.length > 0, reason]);
+      });
+    },
+    async releaseAdmissionHold(bindingId, operator) {
+      identifier(bindingId);
+      const action = snapshotAction(operator);
+      return transaction(async client => {
+        await client.query("SET LOCAL transaction_timeout = '30s'");
+        const binding = await findBinding(client, bindingId);
+        if (!binding) throw new DurableError("binding_not_found");
+        const held = await admissionHeld(client, bindingId, "update");
+        if (!await audit(client, action, "release_admission", [bindingId, null])) return;
+        if (!held || await recovery(client) !== null) invalid();
+        await verifyAdmissionRecords(client, binding);
+        await client.query("UPDATE vat_durable.admission_guard SET held=false WHERE binding_id=$1", [bindingId]);
       });
     },
     async compact(input, operator) {

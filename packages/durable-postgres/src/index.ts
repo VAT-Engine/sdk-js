@@ -2,7 +2,8 @@ import { DurableError, verifyStoredJob } from "@vat-engine/durable/storage";
 import type {
   BindingEnrollment, DurableOperations, DurableStorage, DurableWorkerStorage, PreparedIntent, StoredJob, TrustedBinding,
 } from "@vat-engine/durable/storage";
-import { migrationV1, migrationV2, migrationV3, migrationV4, schemaVersion } from "./migration.js";
+import { migrationV1, migrationV2, migrationV3, migrationV4, migrationV5, schemaVersion } from "./migration.js";
+import { admissionHeld } from "./admission-guard.js";
 import { operations } from "./operations.js";
 import { receiptTimestampFormat, workerCommands } from "./worker-commands.js";
 
@@ -92,9 +93,9 @@ async function assertSchema(client: PostgresClient): Promise<void> {
 }
 
 async function enroll(client: PostgresClient, input: BindingEnrollment): Promise<TrustedBinding> {
-  await client.query(`INSERT INTO vat_durable.binding
+  const enrolled = await one<{ id: string }>(client, `INSERT INTO vat_durable.binding
     (base_url, context_id, environment, credential_ref, max_retained_jobs)
-    VALUES ($1,$2,$3,$4,$5) ON CONFLICT (base_url, context_id, environment) DO NOTHING`,
+    VALUES ($1,$2,$3,$4,$5) ON CONFLICT (base_url, context_id, environment) DO NOTHING RETURNING id`,
   [input.baseUrl, input.contextId, input.environment, input.credentialRef, input.maxRetainedJobs]);
   const binding = await one<TrustedBinding>(client, `SELECT ${bindingColumns} FROM vat_durable.binding
     WHERE (base_url, context_id, environment) = ($1,$2,$3)`, [input.baseUrl, input.contextId, input.environment]);
@@ -102,11 +103,44 @@ async function enroll(client: PostgresClient, input: BindingEnrollment): Promise
   if (binding.credentialRef !== input.credentialRef || binding.maxRetainedJobs !== input.maxRetainedJobs) {
     throw new DurableError("binding_conflict");
   }
+  if (enrolled) await client.query("INSERT INTO vat_durable.admission_guard (binding_id) VALUES ($1)", [binding.id]);
+  else await admissionHeld(client, binding.id);
   return binding;
 }
 
 function findJob(client: PostgresClient, bindingId: string, jobId: string): Promise<StoredJob | null> {
   return one(client, jobSelect + " WHERE (j.binding_id, j.id) = ($1,$2)", [bindingId, jobId]);
+}
+
+/** Recheck the retained binding before releasing admission. Reads avoid a guard → job write cycle. */
+async function verifyAdmissionRecords(client: PostgresClient, binding: TrustedBinding): Promise<void> {
+  const orphan = await one(client, `SELECT 1 FROM vat_durable.series s
+    LEFT JOIN vat_durable.series_order o ON (o.binding_id,o.series_id)=(s.binding_id,s.id)
+    LEFT JOIN vat_durable.job a ON (a.binding_id,a.id)=(s.binding_id,s.anchor_job_id)
+    WHERE s.binding_id=$1 AND (
+      o.series_id IS NULL OR (s.anchor_job_id IS NOT NULL AND a.series_id IS DISTINCT FROM s.family_id)
+      OR NOT EXISTS (SELECT FROM vat_durable.job j WHERE (j.binding_id,j.series_id)=(s.binding_id,s.id))
+      OR o.dispatch_high_water IS DISTINCT FROM (
+        SELECT coalesce(max(j.revision), 0) FROM vat_durable.job j
+        WHERE (j.binding_id,j.series_id)=(s.binding_id,s.id) AND EXISTS (
+          SELECT FROM vat_durable.dispatch_attempt a WHERE (a.binding_id,a.job_id)=(j.binding_id,j.id)))
+    ) LIMIT 1`, [binding.id]);
+  if (orphan) throw new DurableError("corrupt_record");
+
+  const pageSize = 50;
+  let after: string | null = null;
+  for (;;) {
+    const page = (await client.query(jobSelect + ` WHERE j.binding_id=$1
+      AND ($2::uuid IS NULL OR j.id>$2) ORDER BY j.id LIMIT $3`,
+    [binding.id, after, pageSize])).rows as StoredJob[];
+    for (const job of page) {
+      // An audited hold preserves the receipt and bytes while changing only operational state.
+      const state = job.state !== "quarantined" ? job.state : job.receipt ? "delivered" : "needs_attention";
+      await verifyStoredJob(binding, { ...job, state });
+    }
+    if (page.length < pageSize) return;
+    after = page[page.length - 1]!.jobId;
+  }
 }
 
 async function originalSaleFamily(client: PostgresClient, intent: PreparedIntent): Promise<string> {
@@ -159,6 +193,7 @@ async function enqueue(client: PostgresClient, intent: PreparedIntent): Promise<
     throw new DurableError("recovery_required");
   }
   const { binding, identity, facts, envelope } = intent;
+  if (await admissionHeld(client, binding.id, "share")) throw new DurableError("admission_held");
   // A binding row is the capacity guard. Registration precedes family and ordering locks.
   const stored = await one<TrustedBinding>(client,
     `SELECT ${bindingColumns} FROM vat_durable.binding WHERE id = $1 FOR UPDATE`, [binding.id]);
@@ -310,7 +345,7 @@ export function createPostgresStorage(pool: PostgresPool): PostgresDurableStorag
   return Object.freeze({
     ...connectionStorage(operation => pooled(pool, operation, true)),
     ...workerCommands((operation, budgetMs) => pooled(pool, operation, true, budgetMs), readBinding, findJob),
-    operations: operations((operation, exclusive) => pooled(pool, operation, !exclusive), readBinding, findJob),
+    operations: operations((operation, exclusive) => pooled(pool, operation, !exclusive), readBinding, findJob, verifyAdmissionRecords),
     migrate() {
       return pooled(pool, async client => {
         // Disjoint from application locks when using the documented dedicated namespace.
@@ -322,11 +357,12 @@ export function createPostgresStorage(pool: PostgresPool): PostgresDurableStorag
           "SELECT version FROM vat_durable.schema_version WHERE singleton FOR UPDATE");
         if (version?.version === 1) await client.query(migrationV2);
         if (version?.version === 1 || version?.version === 2) await client.query(migrationV3);
-        if (version?.version === 1 || version?.version === 2 || version?.version === 3) {
+        if (version && version.version >= 1 && version.version < schemaVersion) {
           if (await one(client, "SELECT 1 FROM vat_durable.job WHERE state='leased' AND lease_until > clock_timestamp() LIMIT 1")) {
             throw new DurableError("operation_conflict");
           }
-          await client.query(migrationV4);
+          if (version.version < 4) await client.query(migrationV4);
+          await client.query(migrationV5);
         }
         await assertSchema(client);
       }, false);

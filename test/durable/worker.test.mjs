@@ -830,6 +830,8 @@ test("real PostgreSQL and native HTTPS durable worker", async t => {
     });
     assert.equal(result.reason, "unsupported_record");
     assert.equal(result.preflights, 0);
+    assert.equal((await storage.operations.statistics(binding.id)).admissionHeld, true);
+    await assert.rejects(enqueue(binding, "sale-independent"), { code: "admission_held" });
     assert.equal(remote.posts.length, 0);
   });
 });

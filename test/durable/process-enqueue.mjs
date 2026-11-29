@@ -8,7 +8,7 @@ const input = JSON.parse(readFileSync(0, "utf8"), (_key, value, context) =>
   typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) ? BigInt(context.source) : value);
 const pool = new pg.Pool({
   host: "127.0.0.1", port: Number(process.env.DURABLE_TEST_PORT),
-  user: "postgres", password: "integration-only", database: "app_durable", connectionTimeoutMillis: 1500,
+  user: "postgres", password: "integration-only", database: process.argv[3] ?? "app_durable", connectionTimeoutMillis: 1500,
 });
 try {
   const queue = createDurableQueue(createPostgresStorage(pool));

@@ -446,3 +446,224 @@ test("pg_dump and pg_restore hold the queue, fence stale leases and reconcile co
   assert.equal(remote.posts.length, 2);
   assert.equal(effects.size, 2);
 });
+
+function promiseGate() {
+  let open;
+  const wait = new Promise(resolve => { open = resolve; });
+  return { wait, open };
+}
+
+function alterQueries(pool, query) {
+  return createPostgresStorage({
+    async connect() {
+      const client = await pool.connect();
+      return { query: (sql, params) => query(client, sql, params), release: destroy => client.release(destroy) };
+    },
+  });
+}
+
+async function retainedHistory(pool, key) {
+  const { rows } = await pool.query(`SELECT jsonb_build_object(
+    'receipt', (SELECT to_jsonb(r) FROM vat_durable.receipt r WHERE (r.binding_id,r.job_id)=($1,$2)),
+    'attempts', (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.lease_epoch) FROM vat_durable.dispatch_attempt a
+      WHERE (a.binding_id,a.job_id)=($1,$2))) AS evidence`, [key.bindingId, key.jobId]);
+  return rows[0].evidence;
+}
+
+test("compacted identity quarantine fences concurrent admission, restart and restore", async t => {
+  const name = "app_admission_hold";
+  const pool = await database(t, name);
+  const restored = await database(t, "app_admission_restored");
+  const storage = createPostgresStorage(pool);
+  await storage.migrate();
+  const queue = createDurableQueue(storage);
+  const remote = await peer(t, res => accept(res, "sale"));
+  const binding = await enroll(queue, remote);
+  const sale = await queue.enqueue(binding.id, input("sale"));
+  const key = target(binding, sale);
+  const worker = start(t, storage, binding);
+  await state(storage.operations, key, "delivered");
+  await worker.stop(1000);
+  await storage.operations.compact(key, operatorAction());
+  const history = await retainedHistory(pool, key);
+  const oldOrder = input("sale").event.external_order_id.trim();
+  await pool.query("UPDATE vat_durable.series SET external_order_id='fixture-corrupted-lookup' WHERE binding_id=$1", [binding.id]);
+  assert.equal((await storage.operations.inspect(key)).reason, "corrupt_record");
+
+  const commitReached = promiseGate();
+  const commitAllowed = promiseGate();
+  const quarantine = alterQueries(pool, async (client, sql, params) => {
+    if (sql === "COMMIT") {
+      commitReached.open();
+      await commitAllowed.wait;
+    }
+    return client.query(sql, params);
+  });
+  const action = operatorAction();
+  const holding = quarantine.operations.quarantine(key, action);
+  t.after(() => commitAllowed.open());
+  try {
+    await Promise.race([commitReached.wait, holding]);
+    const competing = Promise.allSettled(Array.from({ length: 4 }, () => queue.enqueue(binding.id, input("sale"))));
+    await eventually(async () => (await pool.query(`SELECT count(*)::int AS blocked FROM pg_stat_activity
+      WHERE datname=current_database() AND wait_event_type='Lock'
+      AND query LIKE 'SELECT held FROM vat_durable.admission_guard%FOR SHARE'`)).rows[0].blocked === 4);
+    // A separate binding can admit and deliver while the quarantine transaction holds the first binding's guard.
+    const otherRemote = await peer(t, res => accept(res, "sale"));
+    const other = await enroll(queue, otherRemote);
+    const unrelated = await queue.enqueue(other.id, input("sale"));
+    const otherWorker = start(t, storage, other);
+    await state(storage.operations, target(other, unrelated), "delivered");
+    await otherWorker.stop(500);
+    assert.equal(otherRemote.posts.length, 1);
+    commitAllowed.open();
+    await holding;
+    for (const result of await competing) {
+      assert.equal(result.status, "rejected");
+      assert.equal(result.reason.code, "admission_held");
+    }
+  } finally {
+    commitAllowed.open();
+    await holding;
+  }
+
+  await assert.rejects(queue.enqueue(binding.id, input("sale")), code("admission_held"));
+  assert.equal((await storage.operations.statistics(binding.id)).admissionHeld, true);
+  assert.deepEqual(await retainedHistory(pool, key), history);
+  assert.deepEqual((await pool.query(`SELECT
+    (SELECT count(*)::int FROM vat_durable.job WHERE binding_id=$1) AS jobs,
+    (SELECT count(*)::int FROM vat_durable.series WHERE binding_id=$1) AS series,
+    (SELECT count(*)::int FROM vat_durable.operator_action WHERE kind='quarantine' AND id=$2) AS audit`,
+  [binding.id, action.actionId])).rows[0], { jobs: 1, series: 1, audit: 1 });
+  assert.equal(remote.posts.length, 1);
+  const restarted = spawnSync(process.execPath, ["process-enqueue.mjs", binding.id, name], {
+    input: vectors.get("sale").inputBodyUtf8, encoding: "utf8", timeout: 15_000,
+  });
+  assert.equal(restarted.status, 1);
+  assert.match(restarted.stderr, /admission_held/u);
+  await assert.rejects(storage.operations.releaseAdmissionHold(binding.id, operatorAction()), code("corrupt_record"));
+
+  // Restore a snapshot containing the hold, then complete the independent global restore review.
+  const backup = docker(["exec", container, "pg_dump", "-U", "postgres", "-Fc", "-d", name]);
+  docker(["exec", "-i", container, "pg_restore", "-U", "postgres", "--exit-on-error", "--single-transaction",
+    "-d", "app_admission_restored"], backup);
+  const recovered = createPostgresStorage(restored);
+  const recoveryAction = operatorAction();
+  await recovered.operations.beginRecovery(recoveryAction);
+  await recovered.operations.reviewRestoredJob(key, "hold", operatorAction());
+  await recovered.operations.completeRecovery(recoveryAction.actionId, operatorAction());
+  assert.equal((await recovered.operations.statistics(binding.id)).admissionHeld, true);
+  await assert.rejects(createDurableQueue(recovered).enqueue(binding.id, input("sale")), code("admission_held"));
+  assert.deepEqual(await retainedHistory(restored, key), history);
+
+  // Synthetic equivalent of reconstructing the proven original key during evidenced reconciliation.
+  await pool.query("UPDATE vat_durable.series SET external_order_id=$2 WHERE binding_id=$1", [binding.id, oldOrder]);
+  const release = operatorAction();
+  await storage.operations.releaseAdmissionHold(binding.id, release);
+  await storage.operations.releaseAdmissionHold(binding.id, release);
+  assert.equal((await storage.operations.statistics(binding.id)).admissionHeld, false);
+  assert.equal((await storage.operations.inspect(key)).state, "quarantined");
+  assert.deepEqual(await retainedHistory(pool, key), history);
+  await assert.rejects(queue.enqueue(binding.id, input("sale")), code("corrupt_record"));
+  assert.equal((await pool.query("SELECT count(*)::int AS jobs FROM vat_durable.job WHERE binding_id=$1",
+    [binding.id])).rows[0].jobs, 1);
+  assert.equal(remote.posts.length, 1);
+});
+
+test("oldest pending age uses PostgreSQL time and the same bounded sample as counts", async t => {
+  const pool = await database(t, "app_pending_age");
+  const storage = createPostgresStorage(pool);
+  const queue = createDurableQueue(storage);
+  await storage.migrate();
+  const remote = await peer(t, res => accept(res, "sale"));
+  const binding = await enroll(queue, remote);
+  assert.equal((await storage.operations.statistics(binding.id)).oldestPendingAgeMs, null);
+  const delivered = await queue.enqueue(binding.id, input("sale"));
+  const worker = start(t, storage, binding);
+  await state(storage.operations, target(binding, delivered), "delivered");
+  await worker.stop(500);
+  await pool.query("UPDATE vat_durable.job SET enqueued_at=clock_timestamp()-interval '2 days' WHERE id=$1", [delivered.jobId]);
+  assert.equal((await storage.operations.statistics(binding.id)).oldestPendingAgeMs, null);
+
+  await queue.enqueue(binding.id, input("sale-independent"));
+  await queue.enqueue(binding.id, input("sale-newer"));
+  const { rows: pending } = await pool.query("SELECT id FROM vat_durable.job WHERE state='queued' ORDER BY id");
+  await pool.query(`UPDATE vat_durable.job SET enqueued_at=CASE WHEN id=$1
+    THEN clock_timestamp()+interval '1 hour' ELSE clock_timestamp()-interval '3 hours' END WHERE state='queued'`,
+  [pending[0].id]);
+  const complete = await storage.operations.statistics(binding.id, 3);
+  assert.equal(complete.truncated, false);
+  assert.equal(complete.sampled, 3);
+  assert.ok(complete.oldestPendingAgeMs >= 10_800_000 && complete.oldestPendingAgeMs < 10_810_000);
+  const truncated = await storage.operations.statistics(binding.id, 1);
+  assert.equal(truncated.truncated, true);
+  assert.equal(truncated.sampled, 1);
+  // The oldest pending job sorts after the other pending job, so it cannot be in this sample.
+  const first = (await pool.query("SELECT state FROM vat_durable.job ORDER BY id LIMIT 1")).rows[0];
+  assert.equal(truncated.oldestPendingAgeMs, first.state === "delivered" ? null : 0);
+  await pool.query("UPDATE vat_durable.job SET state='quarantined' WHERE id=$1", [pending[1].id]);
+  assert.ok((await storage.operations.statistics(binding.id)).oldestPendingAgeMs >= 10_800_000);
+});
+
+test("stale claim snapshots cannot overwrite a reconciled receipt or operator quarantine", async t => {
+  const pool = await database(t, "app_claim_race");
+  const storage = createPostgresStorage(pool);
+  await storage.migrate();
+  const queue = createDurableQueue(storage);
+  for (const terminal of ["delivered", "quarantined"]) {
+    const binding = await enroll(queue, { baseUrl: `https://fixture.invalid/${terminal}` });
+    const job = await queue.enqueue(binding.id, input("sale"));
+    const key = target(binding, job);
+    const scope = { bindingIds: [binding.id], execution: { ...execution, postPermits: 1 }, continuation: undefined };
+    const claim = await storage.claimDue(scope);
+    assert.equal(await storage.startPreflight(claim.lease, scope), true);
+    const attempt = { id: randomUUID(), requestSha256: claim.job.envelope.frozen.requestSha256 };
+    assert.equal((await storage.beginDispatch(claim.lease, scope, attempt, 1000, 500)).kind, "confirmed");
+    await pool.query(`UPDATE vat_durable.job SET lease_until=clock_timestamp()-interval '1 second'
+      WHERE (binding_id,id)=($1,$2)`, [binding.id, job.jobId]);
+    if (terminal === "quarantined") {
+      await pool.query(`UPDATE vat_durable.job SET envelope=jsonb_set(envelope,'{serializerVersion}','99')
+        WHERE id=$1`, [job.jobId]);
+    }
+
+    const blocker = await pool.connect();
+    const connectionId = promiseGate();
+    let sawStaleCandidate = false;
+    const staged = alterQueries(pool, async (client, sql, args) => {
+      const isCandidate = terminal === "delivered" ? sql.includes("FOR NO KEY UPDATE OF f SKIP LOCKED") :
+        sql.includes("FOR UPDATE OF g SKIP LOCKED");
+      if (!isCandidate) return client.query(sql, args);
+      const { rows } = await client.query("SELECT pg_backend_pid() AS id");
+      connectionId.open(rows[0].id);
+      const result = await client.query("WITH claim_barrier AS MATERIALIZED (SELECT pg_advisory_xact_lock(41722, 1)) " +
+        sql.replace("FROM vat_durable.job j", "FROM claim_barrier CROSS JOIN vat_durable.job j"), args);
+      sawStaleCandidate = result.rows.length === 1;
+      return result;
+    });
+
+    await blocker.query("SELECT pg_advisory_lock(41722, 1)");
+    const pendingClaim = staged.claimDue(scope);
+    let observed;
+    const action = operatorAction();
+    try {
+      const pid = await connectionId.wait;
+      await eventually(async () => (await pool.query(`SELECT 1 FROM pg_locks
+        WHERE pid=$1 AND locktype='advisory' AND NOT granted`, [pid])).rows.length === 1);
+      if (terminal === "delivered") {
+        await storage.operations.reconcile(await receiptEvidence(pool, key, "sale"), action);
+      } else {
+        await storage.operations.quarantine(key, action);
+      }
+      observed = await retainedHistory(pool, key);
+    } finally {
+      await blocker.query("SELECT pg_advisory_unlock(41722, 1)");
+      blocker.release();
+    }
+    assert.equal(await pendingClaim, null);
+    if (terminal === "delivered") assert.equal(sawStaleCandidate, true);
+    assert.equal((await storage.operations.inspect(key)).state, terminal);
+    assert.deepEqual(await retainedHistory(pool, key), observed);
+    assert.equal((await pool.query("SELECT count(*)::int AS total FROM vat_durable.operator_action WHERE id=$1",
+      [action.actionId])).rows[0].total, 1);
+  }
+});

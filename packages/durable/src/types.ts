@@ -70,6 +70,7 @@ const messages = {
   local_outcome_unknown: "The local commit outcome is unknown. Retry the identical intent on the authoritative primary",
   unsupported_storage: "The storage version or durability settings are unsupported",
   operation_conflict: "The operational action conflicts with retained state or evidence",
+  admission_held: "Admission is paused for binding identity reconciliation",
   recovery_required: "The queue is paused for restore reconciliation",
   unsupported_record: "The retained record is unsupported and requires reconciliation",
   corrupt_record: "The retained record failed integrity verification",

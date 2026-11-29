@@ -3,6 +3,7 @@ import type {
   DeliveryReceipt, DispatchAttempt, DispatchPermit, DurableWorkerStorage, ReceiptAttempt, StoredJob, TrustedBinding, WorkerLease,
   WorkerScope,
 } from "@vat-engine/durable/storage";
+import { admissionHeld, holdAdmission } from "./admission-guard.js";
 import type { PostgresClient } from "./index.js";
 
 type Transaction = <T>(operation: (client: PostgresClient) => Promise<T>, budgetMs?: number) => Promise<T>;
@@ -11,6 +12,8 @@ type ReadJob = (client: PostgresClient, bindingId: string, jobId: string) => Pro
 
 interface JobRef { bindingId: string; jobId: string }
 interface ExecutionRow {
+  readonly state: StoredJob["state"];
+  readonly restoreReview: boolean;
   readonly owner: string | null;
   readonly epoch: string;
   readonly preflightEpoch: string;
@@ -63,7 +66,7 @@ async function executionRow(client: PostgresClient, ref: JobRef): Promise<Execut
   // Acquire the row before sampling database time. A lock wait must not extend ownership.
   const locked = await one(client, "SELECT id FROM vat_durable.job WHERE (binding_id,id)=($1,$2) FOR UPDATE", jobKey(ref));
   if (!locked) return undefined;
-  return one(client, `SELECT lease_owner AS owner, lease_epoch::text AS epoch,
+  return one(client, `SELECT state, restore_review AS "restoreReview", lease_owner AS owner, lease_epoch::text AS epoch,
     preflight_epoch::text AS "preflightEpoch", preflights, permits, retry_ordinal AS "retryOrdinal",
     extract(epoch FROM enqueued_at)::float8*1000 AS enqueued,
     extract(epoch FROM lease_until)::float8*1000 AS expires,
@@ -175,7 +178,7 @@ export function workerCommands(transaction: Transaction, findBinding: ReadBindin
       return transaction(async client => {
         const storeGeneration = await generation(client);
         if (storeGeneration === null) return null;
-        // Serialize claims and lease extensions in generation → slots → family → job order.
+        // Claim order is generation → slots → binding admission guard → family → job.
         await lockSlots(client);
         await client.query(`UPDATE vat_durable.worker_configuration SET execution = $1
           WHERE singleton AND execution IS NULL`, [scope.execution]);
@@ -186,9 +189,10 @@ export function workerCommands(transaction: Transaction, findBinding: ReadBindin
           WHERE state='leased' AND lease_until > clock_timestamp()`, [scope.execution.concurrency]);
         if (!slots?.available) return null;
 
-        const ref = await one<JobRef>(client, `SELECT j.binding_id AS "bindingId", j.id AS "jobId"
-          FROM vat_durable.job j JOIN vat_durable.series s ON (s.binding_id,s.id)=(j.binding_id,j.series_id)
+        const candidates = `FROM vat_durable.job j
+          JOIN vat_durable.series s ON (s.binding_id,s.id)=(j.binding_id,j.series_id)
           JOIN vat_durable.series f ON (f.binding_id,f.id)=(s.binding_id,s.family_id)
+          JOIN vat_durable.admission_guard g ON g.binding_id=j.binding_id
           WHERE j.binding_id=ANY($1::uuid[]) AND f.event_type='sale'
           AND NOT j.restore_review AND j.state IN ('queued','waiting_dependency','retry_scheduled','leased')
           AND j.next_due_at <= clock_timestamp() AND (j.lease_until IS NULL OR j.lease_until <= clock_timestamp())
@@ -196,11 +200,17 @@ export function workerCommands(transaction: Transaction, findBinding: ReadBindin
           AND (s.anchor_job_id IS NULL OR EXISTS (SELECT FROM vat_durable.receipt r
             WHERE (r.binding_id,r.job_id)=(s.binding_id,s.anchor_job_id)))
           AND NOT ${occupiedFamily}
-          ORDER BY j.next_due_at, j.enqueued_at, j.id LIMIT 1 FOR NO KEY UPDATE OF f SKIP LOCKED`,
-        [scope.bindingIds]);
+          ORDER BY j.next_due_at, j.enqueued_at, j.id LIMIT 1`;
+        const binding = await one<{ id: string }>(client, `SELECT g.binding_id AS id ${candidates}
+          FOR UPDATE OF g SKIP LOCKED`, [scope.bindingIds]);
+        if (!binding) return null;
+        const ref = await one<JobRef>(client, `SELECT j.binding_id AS "bindingId", j.id AS "jobId" ${candidates}
+          FOR NO KEY UPDATE OF f SKIP LOCKED`, [[binding.id]]);
         if (!ref) return null;
         const row = await executionRow(client, ref);
-        if (!row || row.due > row.now || (row.expires !== null && row.expires > row.now) ||
+        // The candidate statement may have seen a terminal job's previous state before taking the family lock.
+        if (!row || row.restoreReview || !["queued", "waiting_dependency", "retry_scheduled", "leased"].includes(row.state) ||
+            row.due > row.now || (row.expires !== null && row.expires > row.now) ||
             await hasPredecessor(client, ref)) return null;
         const family = await one<{ available: boolean }>(client, `SELECT NOT ${occupiedFamily} AS available
           FROM vat_durable.job j JOIN vat_durable.series s ON (s.binding_id,s.id)=(j.binding_id,j.series_id)
@@ -217,7 +227,6 @@ export function workerCommands(transaction: Transaction, findBinding: ReadBindin
           return null;
         }
         const locked = await load(client, ref, row);
-        if (!["queued", "waiting_dependency", "retry_scheduled", "leased"].includes(locked.job.state)) return null;
         let frozen;
         try {
           frozen = await freeze(client, locked);
@@ -226,6 +235,7 @@ export function workerCommands(transaction: Transaction, findBinding: ReadBindin
           }
         } catch (error) {
           const reason = error instanceof DurableError && error.code === "unsupported_record" ? "unsupported_record" : "corrupt_record";
+          await holdAdmission(client, ref.bindingId);
           await client.query(`UPDATE vat_durable.job SET state='quarantined', uncertain=$3,
             lease_owner=NULL, lease_until=NULL, manual_until=NULL, manual_request_sha256=NULL,
             worker_reason=$4 WHERE (binding_id,id)=($1,$2)`,
@@ -319,6 +329,9 @@ export function workerCommands(transaction: Transaction, findBinding: ReadBindin
     },
     finish(lease, scope, result) {
       return transaction(async client => {
+        if (result.kind === "quarantine" && scope.bindingIds.includes(lease.bindingId)) {
+          await admissionHeld(client, lease.bindingId, "update");
+        }
         const row = await lockLease(client, lease, scope);
         if (!row) return false;
         const attempt = await previousAttempt(client, lease);
@@ -353,6 +366,7 @@ export function workerCommands(transaction: Transaction, findBinding: ReadBindin
           worker_reason=$6 WHERE (binding_id,id)=($1,$2) AND lease_until > clock_timestamp() RETURNING id`,
         [...jobKey(lease), state, uncertain, retryDelayValid ? new Date(Math.min(retryAt, ageEnd(row, scope))) : null, result.reason, canRetry]);
         if (!completed) return false;
+        if (result.kind === "quarantine") await holdAdmission(client, lease.bindingId);
         if (attempt) await client.query("UPDATE vat_durable.dispatch_attempt SET outcome=$2 WHERE id=$1",
           [attempt.id, ambiguous ? "unknown" : "rejected"]);
         return true;

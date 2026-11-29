@@ -17,9 +17,12 @@ export interface QueueStatistics {
   readonly permanentFailures: number;
   readonly requiresReconciliation: number;
   readonly activeLeases: number;
+  /** Age of the oldest not-delivered job in the sample, or null if no sampled job is pending. */
+  readonly oldestPendingAgeMs: number | null;
   readonly sampled: number;
   readonly truncated: boolean;
   readonly dispatchPaused: boolean;
+  readonly admissionHeld: boolean;
 }
 
 /** Opaque UUIDs from the authenticated application's audit trail. Keep evidence outside queue storage. */
@@ -58,6 +61,8 @@ export interface DurableOperations {
   reconcile(input: ReceiptReconciliation, action: OperatorAction): Promise<void>;
   /** Hold an independently verified corrupt or unsupported record without altering its evidence. */
   quarantine(target: OperationTarget, action: OperatorAction): Promise<void>;
+  /** Verify retained records after independently reviewed reconciliation. Leaves job holds intact. */
+  releaseAdmissionHold(bindingId: string, action: OperatorAction): Promise<void>;
   compact(target: OperationTarget, action: OperatorAction): Promise<void>;
   /** Requires an isolated restored primary with all previous writers and senders fenced externally. */
   beginRecovery(action: OperatorAction): Promise<void>;

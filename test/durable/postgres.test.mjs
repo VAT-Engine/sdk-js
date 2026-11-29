@@ -147,12 +147,12 @@ test("packed PostgreSQL 18 durable enqueue", async t => {
     await assert.rejects(fault.migrate(), code("storage_unavailable"));
     assert.equal((await pool.query("SELECT to_regnamespace('vat_durable') AS schema")).rows[0].schema, null);
     await Promise.all([storage.migrate(), storage.migrate()]);
-    await pool.query("UPDATE vat_durable.schema_version SET version = 5");
+    await pool.query("UPDATE vat_durable.schema_version SET version = 6");
     try {
       await assert.rejects(storage.migrate(), code("unsupported_storage"));
       await assert.rejects(enrolled("unsupported"), code("unsupported_storage"));
     } finally {
-      await pool.query("UPDATE vat_durable.schema_version SET version = 4");
+      await pool.query("UPDATE vat_durable.schema_version SET version = 5");
     }
   });
 

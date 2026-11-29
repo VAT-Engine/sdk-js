@@ -1,7 +1,7 @@
 # VAT Engine Durable PostgreSQL adapter
 
 Run the explicit `await storage.migrate()` with the consuming application's migration role against
-an application-owned PostgreSQL 18 database. Schema `vat_durable` version 4 requires UTF-8, a single
+an application-owned PostgreSQL 18 database. Schema `vat_durable` version 5 requires UTF-8, a single
 authoritative primary, logged tables, `fsync=on`, `full_page_writes=on` and
 `synchronous_commit=on`. Use a separate runtime role with schema USAGE, SELECT on all adapter
 relations, INSERT on binding, series, series_order and job, and the minimum column UPDATE privileges
@@ -100,7 +100,8 @@ and return `unsupported_record`. The migration never constructs proof from legac
 The digest detects inconsistent persisted data. Database roles must protect the receipt and its
 integrity evidence from intentional modification.
 
-Version 4 adds sealed compaction metadata, operator audit records and restore fencing. It keeps the
+Version 4 adds sealed compaction metadata, operator audit records and restore fencing. Version 5
+adds a logged admission guard per binding and carries forward any recorded quarantines. It keeps the
 version 1 comparison format and reads serializers 1 and 2. Serializer 2 uses canonical key order
 for fresh wire bodies. Dispatch of already-frozen requests uses their stored bytes and semantic
 headers. Read the upgrade and restore procedures before changing the software or database.
@@ -108,8 +109,11 @@ headers. Read the upgrade and restore procedures before changing the software or
 The worker uses the adapter outside application transactions. Supply the same execution limits
 across workers of the logical queue. The first claim persists the limits, and incompatible
 settings cause further claims by that worker to fail closed. Claims and renewals acquire the
-same slot guard in generation → slot → family → job order. The claimant checks family occupancy
-again under the family guard. Use audited migration and runtime
+same slot guard. Claims take the generation, slot, binding admission guard, family and job
+locks in that order. Enqueue takes the admission guard before the binding capacity row and
+family. Quarantine takes the exclusive admission guard before the family and job. The claimant
+checks current eligibility, predecessors and family occupancy under lock before updating any
+attempt or job. Use audited migration and runtime
 roles. In addition to enqueue permissions, the worker runtime needs to read the binding, job,
 ordering and receipt relations, lock generation and family rows, update execution state, write dispatch
 attempts and insert validated receipts through the adapter. The worker holds no connection across credential
@@ -124,7 +128,11 @@ Use a restricted pool on the authoritative primary with row-lock privileges for 
 List pages contain at most 100 persisted summaries ordered by local job ID. Pass the returned
 `next` as `after`. Run `inspect` for individual integrity verification. Statistics summarize up to
 10,000 rows from one binding and signal truncation. A truncated count represents only the sampled
-records. Run metrics collection at a bounded frequency. Aggregate by state and reason. Keep local
+records. `oldestPendingAgeMs` is elapsed time since the oldest sampled job that has yet to reach
+`delivered`, including waits, leases, permanent failures, uncertain outcomes and quarantined jobs.
+It uses PostgreSQL statement time and returns `null` when the sample contains no pending jobs,
+including an empty binding. Future enqueue timestamps yield zero. A truncated sample can miss
+older pending jobs. Run metrics collection at a bounded frequency. Aggregate by state and reason. Keep local
 job IDs out of metric labels and store detailed evidence privately. `dispatchPaused` reports a
 restore hold even when no jobs exist.
 
@@ -151,15 +159,27 @@ restore hold even when no jobs exist.
 - Corrupt, unsupported or unverifiable jobs fail reads and repeat admission. Due jobs are held
   by the worker before credential resolution or dispatch. `inspect` identifies integrity failures
   without modifying data. An authorized operator can persist the hold using `operations.quarantine`,
-  including for settled or blocked records. This preserves the bytes, receipt and attempt evidence.
-  Do not recreate the job or use a different revision to bypass the hold.
+  including for settled or blocked records. Persisting quarantine also sets `admissionHeld` for
+  that binding in the same transaction. Enqueue returns `admission_held` until release. Workers and
+  operators preserve the original job, receipt and attempt evidence. Other bindings can continue.
+  Integrity errors from read-only inspection are signals to investigate and persist quarantine.
+  The guard protects admission after detected, recorded corruption. Database access controls and
+  trusted backups remain necessary.
+- Use `releaseAdmissionHold(bindingId, action)` only after reviewing and reconciling the binding's
+  identities, ordering and attempts against authoritative records. The adapter checks all retained
+  jobs in bounded pages under the guard and rejects release on an integrity or consistency failure.
+  Verification and release use a 30-second PostgreSQL transaction timeout.
+  It records the operator action and releases admission in one commit. Individual quarantined
+  jobs stay held. Review or restore missing history before release.
 
 For each mutation pass `{ actionId, actorId, evidenceId }` using opaque application UUIDs. The
 application must authenticate and authorize each operator, affirm the scope of their evidence and
 retain the underlying records independently. Configure the application so the HTTP worker has no
 operator authorization. Where applicable use separate pools and roles for queue processing,
 operational inspection, operator commands and schema migration. Retain audit INSERT and minimal
-read privileges for permitted operators. Keep direct audit UPDATE and DELETE and DDL unavailable
+read privileges for permitted operators. Grant the necessary row locks on `admission_guard`,
+INSERT for enrollment and UPDATE of the hold for worker and operator commands. Keep direct audit
+UPDATE and DELETE and DDL unavailable
 to normal runtime roles. Grant narrowly scoped updates and row locks for the selected commands.
 Repeat an action with the same ID and arguments after an unknown local acknowledgement. Changing
 arguments under the same action ID fails closed. Recovery actions never create an HTTP
@@ -180,8 +200,7 @@ dispatch permit themselves.
    original timing and retry budgets.
 
 Before a failed upgrade commits, the old package pair can resume on the unchanged schema after
-authoritative version verification and lease reconciliation. After schema v4 commits, the v3
-pair rejects the database. Recover forward with compatible binaries. Restoring an earlier snapshot
+authoritative version verification and lease reconciliation. After schema v5 commits, earlier package pairs reject the database. Recover forward with compatible binaries. Restoring an earlier snapshot
 is disaster recovery and requires the reconciliation below. Never downgrade a live queue, run mixed
 worker versions, or discard records written after the rollback point.
 
@@ -218,7 +237,9 @@ capacity qualification and recovery procedures.
    queue paused. Do not re-enqueue unmatched identities and reuse stale job IDs.
 5. Once independently reviewed, record the reconciliation evidence and call
    `completeRecovery(recoveryId, action)`. It refuses release if restored jobs still need
-   classification. Then bring up only the new writers and senders. A lease from the earlier
+   classification. Binding admission holds restored from the backup remain in force. When the
+   snapshot predates a recorded hold, carry its review forward using authoritative evidence before
+   releasing global recovery. Then bring up only the new writers and senders. A lease from the earlier
    generation cannot renew, obtain another permit or commit on the restored primary. Automatic
    HA failover lies outside this reference topology.
 

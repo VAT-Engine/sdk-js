@@ -46,4 +46,5 @@ const jobId = "00000000-0000-4000-8000-000000000002";
 const metrics = await ops.statistics(bindingId, 100);
 const pending: number = metrics.states.waiting_dependency ?? 0;
 const status = await ops.inspect({ bindingId, jobId });
-void [pending, status?.reason];
+const age: number | null = metrics.oldestPendingAgeMs;
+void [pending, age, metrics.admissionHeld, status?.reason];

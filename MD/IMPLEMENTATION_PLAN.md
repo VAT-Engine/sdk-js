@@ -248,15 +248,17 @@ JS-11 owns compaction, upgrade and rollback qualification, and operational recon
   Unknown effects require a verified receipt or reviewed, single-use exact-byte replay.
 - [x] Versioned compaction verifies retained admission metadata and receipt integrity before
   dependency freeze or same-job recovery. Retain identity, original-sale facts, receipts, attempt
-  history, high-water marks and capacity accounting. Hold unsupported or corrupt records.
-- [x] Transactional v3 → v4 migration, serializer compatibility and coordinated upgrade and
+  history, high-water marks and capacity accounting. Quarantine unverifiable records and atomically
+  hold enqueue for the affected binding. Release requires independently reviewed reconciliation,
+  valid retained proofs and operator audit evidence.
+- [x] Transactional v3 → v5 migration, serializer compatibility and coordinated upgrade and
   rollback procedure. Stop old workers before migrating. A staged migration killed before COMMIT
   leaves v3 readable. After COMMIT, the v3 binaries reject reads and claims.
 - [x] Isolated backup/restore drill with paused admission and dispatch, a new generation, stale lease
   rejection and audited recovery of a remote effect after the backup.
 
 **Local verification:** PostgreSQL 18.7, Node 26.13.1 and npm 11.20.0 passed 15 enqueue,
-23 worker and 3 operations/upgrade/restore tests with independent package installs and
+23 worker and 6 operations/upgrade/restore tests with independent package installs and
 controlled HTTPS. Generation, lint, all 162 Direct tests, 13 Python contract tests and packed
 ESM/CommonJS/TypeScript consumers passed. The CORE contract SHA-256 is
 `55486627750498566b07bfb09941ffaea5772fe06657879ce6793c86f8d0502e`.
@@ -270,12 +272,22 @@ records three POSTs and two effects. A fresh B record uses serializer 2. A separ
 restores a real PostgreSQL archive taken before the remote effect, verifies the retained attempt,
 reconciles the subsequently accepted receipt and delivers the linked refund exactly once.
 
+The review follow-up to [PR #26](https://github.com/VAT-Engine/sdk-js/pull/26) preserves the
+reviewed comparison and wire versions. Schema v5 adds an admission guard per enrolled binding.
+The regression corrupts the lookup key of a Compact v1 sale, stages quarantine COMMIT while four
+enqueues wait, then verifies one retained job and series, the same receipt and attempts, and no
+additional POSTs. An independent binding delivers during the held transaction. The hold survives
+a process restart and a restore containing the marker. Release rejects the corrupted key and
+requires an audited action after reconciliation. Stale claim snapshots cannot overwrite delivered
+or quarantined jobs after operator reconciliation. The oldest pending age uses PostgreSQL statement
+time and the same bounded sample as state counts. Empty and delivered-only samples return null.
+
 | Tested package | Version | Archive SHA-256 |
 | --- | --- | --- |
 | `@vat-engine/durable` A | `0.1.0-alpha.1` | `f10737d857a605c61756c91a1a7da1cc190614163f60b9947a42a41538703820` |
 | `@vat-engine/durable-postgres` A | `0.1.0-alpha.1` | `7d69058199e35fd544df4d4be00189e645c8ba7196795b8d28d09c79589128f2` |
-| `@vat-engine/durable` B | `0.1.0-alpha.2` | `540f6112af8eaab9da1848bb9c77b340cc90216865c6fec0b7653fb9b431fc66` |
-| `@vat-engine/durable-postgres` B | `0.1.0-alpha.2` | `9dc287983c7c28c1a937f53b0370ab381fa92207d8be7e54f4444eaf4029f718` |
+| `@vat-engine/durable` B | `0.1.0-alpha.2` | `b6db7cc33d2ca05a40ec0715ca3a3c906bc5ada2b009e18619449c163a05941b` |
+| `@vat-engine/durable-postgres` B | `0.1.0-alpha.2` | `6bdf0f9890ac580467d1799606ff38af1fe67a7a25ee58b453596bd6039c1b87` |
 | `@vat-engine/sdk` Direct | `0.1.0-rc.3` | `e0ecfacd050d6a31269756e704bcc60562f23c9f42a2656b86b4bb457c76ec38` |
 
 **Remaining acceptance:** Independent JS-11 review and later deployment-specific continuation
