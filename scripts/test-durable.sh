@@ -40,4 +40,4 @@ port=$(docker port "$container" 5432/tcp)
 export DURABLE_TEST_PORT="${port##*:}"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
   -addext subjectAltName=IP:127.0.0.1 -keyout worker-key.pem -out worker-cert.pem 2>/dev/null
-NODE_EXTRA_CA_CERTS="$scratch/worker-cert.pem" node --test --test-timeout 120000 worker.test.mjs
+NODE_EXTRA_CA_CERTS="$scratch/worker-cert.pem" node --unhandled-rejections=strict --test --test-timeout 120000 worker.test.mjs

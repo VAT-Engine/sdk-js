@@ -90,6 +90,52 @@ function backoff(execution: WorkerExecution, ordinal: number, error?: VatTranspo
     Math.min(Number.MAX_SAFE_INTEGER, retryAfter * 1000));
 }
 
+type FailureDecision =
+  | { readonly kind: "retry"; readonly reason: WorkerReason; readonly ambiguous: boolean }
+  | { readonly kind: "pause" | "unknown"; readonly reason: WorkerReason };
+
+function contradictoryContext(failure: VatTransportError | undefined, environment: string): boolean {
+  const observed = failure?.getResponseMetadata()?.environment;
+  return failure?.kind === "context_mismatch" || (observed !== undefined && observed !== environment);
+}
+
+function interruptedTransport(failure: VatTransportError): boolean {
+  return failure.kind === "network" || failure.kind === "timeout" ||
+    failure.kind === "deadline" || failure.kind === "aborted";
+}
+
+function preflightFailure(failure: VatTransportError | undefined, environment: string, stopped: boolean): FailureDecision {
+  if (contradictoryContext(failure, environment)) return { kind: "pause", reason: "binding_rejected" };
+  const status = failure?.status;
+  if (status === 429) return { kind: "retry", reason: "rate_limited", ambiguous: false };
+  // Only the pinned transient HTTP response and local interruptions can start another preflight.
+  if (!failure || status === 503 || ((status === undefined || status === 200) && interruptedTransport(failure))) {
+    return { kind: "retry", reason: stopped ? "stopped" : "preflight_unavailable", ambiguous: false };
+  }
+  return { kind: "pause", reason: "binding_rejected" };
+}
+
+function dispatchFailure(failure: VatTransportError | undefined, environment: string,
+  completionInterrupted: boolean): FailureDecision {
+  if (completionInterrupted) return { kind: "retry", reason: "dispatch_unknown", ambiguous: true };
+  if (contradictoryContext(failure, environment)) return { kind: "unknown", reason: "binding_rejected" };
+  const status = failure?.status;
+  if (status === 429) return { kind: "retry", reason: "rate_limited", ambiguous: false };
+  if (status !== undefined && [400, 401, 403, 404, 409, 413, 422].includes(status)) {
+    return { kind: "pause", reason: "remote_rejected" };
+  }
+  const expectedReceipt = status === 200 || status === 201;
+  if (expectedReceipt && failure?.kind === "malformed_response") {
+    return { kind: "retry", reason: "receipt_unverifiable", ambiguous: true };
+  }
+  // A retry after a send still requires a valid continuation window. An unclassified response
+  // can leave persistence uncertain without giving the scheduler permission to send again.
+  if (status === 503 || (failure && (status === undefined || expectedReceipt) && interruptedTransport(failure))) {
+    return { kind: "retry", reason: "dispatch_unknown", ambiguous: true };
+  }
+  return { kind: "unknown", reason: "dispatch_unknown" };
+}
+
 export function createDurableWorker(storage: DurableWorkerStorage, options: DurableWorkerOptions): DurableWorker {
   const scope = workerScope(options);
   const { execution } = scope;
@@ -103,7 +149,14 @@ export function createDurableWorker(storage: DurableWorkerStorage, options: Dura
   let draining: Promise<{ readonly drained: boolean }> | undefined;
 
   function report(reason: WorkerReason | "storage_unavailable", jobId?: string) {
-    try { onDiagnostic?.({ reason, ...(jobId === undefined ? {} : { jobId }) }); } catch { /* Diagnostics are observational. */ }
+    if (onDiagnostic === undefined) return;
+    try {
+      void Promise.resolve(onDiagnostic(Object.freeze({
+        reason, ...(jobId === undefined ? {} : { jobId }),
+      }))).catch(() => undefined);
+    } catch {
+      // Observers must never change delivery behavior.
+    }
   }
 
   async function grant(claim: WorkerClaim, attempt: DispatchAttempt, deadline: number,
@@ -152,8 +205,9 @@ export function createDurableWorker(storage: DurableWorkerStorage, options: Dura
     let permitPending = false;
     let authorized = false;
     let spent = false;
+    let receiptReceived = false;
     let attempt: DispatchAttempt | undefined;
-    let phase: "integrity" | "preflight" | "dispatch" = "integrity";
+    let integrityVerified = false;
 
     async function finish(result: WorkerFinish) {
       if (result.kind !== "delivered") report(result.reason, job.jobId);
@@ -173,7 +227,7 @@ export function createDurableWorker(storage: DurableWorkerStorage, options: Dura
 
     try {
       await verifyStoredJob(binding, job);
-      phase = "preflight";
+      integrityVerified = true;
       try {
         ticket = circuit.acquire().ticket;
       } catch {
@@ -191,7 +245,6 @@ export function createDurableWorker(storage: DurableWorkerStorage, options: Dura
         return;
       }
 
-      phase = "dispatch";
       attempt = { id: crypto.randomUUID(), requestSha256: job.envelope.frozen!.requestSha256 };
       permitPending = true;
       const sendEnd = await grant(claim, attempt, invocationDeadline, signal);
@@ -206,6 +259,7 @@ export function createDurableWorker(storage: DurableWorkerStorage, options: Dura
         timeLeft(sendEnd);
         spent = true;
       });
+      receiptReceived = true;
       health("healthy");
       await finish({ kind: "delivered", attemptId: attempt.id, receipt });
     } catch (error) {
@@ -219,23 +273,19 @@ export function createDurableWorker(storage: DurableWorkerStorage, options: Dura
         return;
       }
       try {
-        if (phase === "integrity") {
+        if (!integrityVerified) {
           await finish({ kind: "quarantine", reason: error instanceof DurableError && error.code === "unsupported_record"
             ? "unsupported_record" : "corrupt_record" });
-        } else if (!authorized) {
-          if (failure?.status === 429) await finish(retry("rate_limited", failure));
-          else if (failure && (["context_unverified", "malformed_response", "invalid_request", "redirect"].includes(failure.kind) ||
-              (failure.status !== undefined && failure.status >= 400 && failure.status < 500 && failure.status !== 408))) {
-            await finish({ kind: "pause", reason: "binding_rejected" });
-          } else {
-            await finish(retry(shutdown.signal.aborted ? "stopped" : "preflight_unavailable", failure));
-          }
-        } else if (failure?.status === 429 && spent) {
-          await finish(retry("rate_limited", failure));
-        } else if (failure?.status !== undefined && [400, 401, 403, 404, 409, 413, 422].includes(failure.status) && spent) {
-          await finish({ kind: "pause", reason: "remote_rejected", attemptId: attempt!.id });
         } else {
-          await finish(retry(failure?.kind === "malformed_response" ? "receipt_unverifiable" : "dispatch_unknown", failure, true));
+          const completionInterrupted = receiptReceived && error instanceof DurableError &&
+            (error.code === "local_outcome_unknown" || error.code === "storage_unavailable");
+          const outcome = spent ? dispatchFailure(failure, binding.environment, completionInterrupted)
+            : preflightFailure(failure, binding.environment, shutdown.signal.aborted);
+          if (outcome.kind === "retry") {
+            await finish(retry(outcome.reason, failure, outcome.ambiguous));
+          } else {
+            await finish({ ...outcome, ...(authorized && attempt ? { attemptId: attempt.id } : {}) });
+          }
         }
       } catch { report("storage_unavailable", job.jobId); }
     } finally {

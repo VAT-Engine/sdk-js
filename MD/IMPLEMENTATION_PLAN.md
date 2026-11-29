@@ -194,7 +194,7 @@ remain private npm candidates. Dispatch, automatic replay and destructive cleanu
 - [x] Explicit lifecycle/start/stop or drain; bounded concurrency, atomic claims and leases, crash recovery, per-attempt key resolution/verification; never auto-rebind after context change. Same-request assertion required; fail closed.
 - [x] Only queue retries own scheduled attempts; prevent nested HTTP retry multiplication. Backoff/jitter, Retry-After, configured delivery horizon, circuit breaking/rate control and recovery; no busy loop.
 - [x] Stable sale receipt/UUID resolution for linked refunds, ordered revisions and independent concurrency; preserve frozen request bytes after first dispatch. Do not auto-advance revision to bypass 409.
-**Local acceptance evidence:** The archived packages passed 15 enqueue and 19 worker tests on
+**Local acceptance evidence:** The archived packages passed 15 enqueue and 23 worker tests on
 PostgreSQL 18.7 with native HTTPS against disposable peers. The worker tests cover admission across
 two workers, independent families, ordered revisions, lease renewal, stale generation and epoch,
 bounded drain, exact int64 and byte transmission, strict account/environment/scope verification,
@@ -216,9 +216,17 @@ After commit the database shows one active lease, and the other family progresse
 is released. Admitted intent v1 remains unchanged. Direct RC.3 reproduced its accepted archive SHA-256
 `e0ecfacd050d6a31269756e704bcc60562f23c9f42a2656b86b4bb457c76ec38`.
 
-The receipt integrity and shared renewal fixes await independent review. Separate review findings
-on continuation classification and asynchronous diagnostics remain tracked. Hosted qualification and a deployment-specific
-continuation policy remain open for Gate B. JS-11 owns compaction, upgrade/rollback qualification
+Independent review accepted the receipt integrity and shared renewal fixes at
+`c2460050da770aeb25ee22ce54f890a753f622af`. The [verification matrix](https://github.com/VAT-Engine/sdk-js/actions/runs/46268523359)
+passed and both tasks were closed. The continuation follow-up separates uncertainty from permission
+to retry. Permanent and undocumented HTTP responses, redirects and contradictory context stop
+delivery with continuation both enabled and disabled. Tests retain prior ambiguity, charged permits
+and blocked dependents through restart, and cover qualified exact-byte replay and Retry-After.
+Synchronous throws and rejected diagnostic promises leave delivery and receipt persistence intact
+under Node's strict unhandled-rejection mode.
+
+The continuation and observer follow-up awaits independent review. Hosted qualification and a
+deployment-specific continuation policy remain open for Gate B. JS-11 owns compaction, upgrade/rollback qualification
 and operational reconciliation. [Worker instructions](../packages/durable/README.md#run-the-worker)
 
 ### JS-11 — Failure handling, upgrades and operations

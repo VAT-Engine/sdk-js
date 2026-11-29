@@ -61,7 +61,10 @@ are cancelled. Already handed-off HTTP requests can still have an unknown outcom
 
 Automatic replay after ambiguity defaults off. A continuation policy must be explicitly reviewed
 for the deployment, binding, contract and replay window. The window is an application safety
-bound. The backend provides no replay TTL. The integration corpus uses a synthetic continuation
-policy against a local peer. A normal application should treat `outcome_unknown` as requiring
-reconciliation. This candidate establishes local behavior. Hosted Gate B qualification, backup
+bound. HTTP 429 can schedule a bounded retry with Retry-After. The worker permits continuation
+after a lost response, the pinned transient HTTP 503 response, or a malformed expected receipt
+only within the reviewed policy. Permanent or undocumented HTTP outcomes, redirects and
+contradictory context stop automatic delivery and retain any uncertainty. The backend provides
+no replay TTL. The integration corpus uses a synthetic continuation policy against a local
+peer. A normal application should treat `outcome_unknown` as requiring reconciliation. This candidate establishes local behavior. Hosted Gate B qualification, backup
 restore and compaction remain separately reviewed work.

@@ -317,29 +317,171 @@ test("real PostgreSQL and native HTTPS durable worker", async t => {
     assert.equal(remote.posts.length, 0);
   });
 
-  await t.test("server rejections, redirects and a bad receipt never advance dependents", async t => {
-    for (const [kind, state] of [["403", "needs_attention"], ["421", "outcome_unknown"],
-      ["307", "outcome_unknown"], ["receipt", "outcome_unknown"]]) {
-      const remote = await peer(t, { post(res) {
-        if (kind === "receipt") {
+  await t.test("terminal preflight outcomes cannot consume a permit", async t => {
+    for (const enabled of [false, true]) {
+      for (const status of [307, 405, 501, 503]) {
+        const headers = status === 307 ? { location: "/trap" } :
+          status === 503 ? { "x-vat-environment": "sandbox", "retry-after": "0" } : {};
+        const remote = await peer(t, { preflight(res) { send(res, status, {}, headers); } });
+        const binding = await enroll(remote);
+        const job = await enqueue(binding, "sale");
+        const policy = enabled ? continuation(binding) : undefined;
+        const instance = worker(t, binding, { continuation: policy });
+        instance.start();
+        await workState(binding, job, "needs_attention");
+        await instance.stop();
+        assert.equal(remote.preflights.length, 1, String(status));
+        assert.equal(remote.posts.length, 0, String(status));
+        const row = await observation(binding, job);
+        assert.equal(row.permits, 0);
+        assert.equal(row.preflights, 1);
+        assert.equal(row.uncertain, false);
+        assert.deepEqual(await attempts(binding, job), []);
+        assert.equal(await storage.claimDue({ bindingIds: [binding.id], execution, continuation: policy }), null);
+      }
+    }
+  });
+
+  await t.test("terminal HTTP and contradictory context outcomes never continue or advance dependents", async t => {
+    const accepted = vectors.get("sale").responses.accepted.bodyUtf8;
+    const cases = [
+      { status: 307, headers: { location: "/trap" } },
+      ...[421, 405, 501, 500, 408, 502, 504, 202].map(status => ({ status })),
+      { status: 403, rejected: true },
+      { status: 409, rejected: true },
+      { status: 201, body: accepted, headers: { "x-vat-environment": "sandbox" } },
+      { status: 201, body: [], headers: { "x-vat-environment": "sandbox" } },
+      { status: 429, headers: { "x-vat-environment": "sandbox", "retry-after": "0" } },
+      { status: 503, headers: { "x-vat-environment": "sandbox", "retry-after": "0" } },
+    ];
+    for (const enabled of [false, true]) {
+      for (const { status, headers, body, rejected } of cases) {
+        const remote = await peer(t, { post(res) {
+          send(res, status, body ?? { detail: "untrusted server detail" }, headers);
+        } });
+        const binding = await enroll(remote);
+        const job = await enqueue(binding, "sale");
+        const refund = await enqueue(binding, "refund", job.jobId);
+        const events = [];
+        const policy = enabled ? continuation(binding) : undefined;
+        const instance = worker(t, binding, { continuation: policy, onDiagnostic: event => events.push(event) });
+        instance.start();
+        const terminal = await workState(binding, job, rejected ? "needs_attention" : "outcome_unknown");
+        await instance.stop();
+        assert.equal(terminal.receipt, null);
+        assert.equal(remote.posts.length, 1, String(status));
+        assert.equal(remote.preflights.length, 1, String(status));
+        const row = await observation(binding, job);
+        assert.equal(row.permits, 1);
+        assert.equal(row.preflights, 1);
+        assert.equal(row.uncertain, !rejected);
+        assert.deepEqual((await attempts(binding, job)).map(attempt => attempt.outcome),
+          [rejected ? "rejected" : "unknown"]);
+        assert.equal(await storage.claimDue({ bindingIds: [binding.id], execution, continuation: policy }), null);
+        const dependent = await observation(binding, refund);
+        assert.equal(dependent.state, "waiting_dependency");
+        assert.equal(dependent.envelope.frozen, null);
+        assert.equal(dependent.permits, 0);
+        assert.doesNotMatch(JSON.stringify(events), /untrusted server detail|synthetic-worker-key|fixture-order/u);
+      }
+    }
+  });
+
+  await t.test("only qualified ambiguous 503 and malformed expected receipts can continue", async t => {
+    for (const enabled of [false, true]) {
+      for (const status of [503, 201]) {
+        const remote = await peer(t, { post(res, _raw, n) {
+          if (n !== 1) return reply(res, "sale", "duplicate");
+          if (status === 503) return send(res, 503, { detail: "synthetic transient" });
           const body = JSON.parse(vectors.get("sale").responses.accepted.bodyUtf8);
           body.event_version = "9007199254740994";
-          return send(res, 201, body);
-        }
-        send(res, Number(kind), { detail: "untrusted server detail" }, kind === "307" ? { location: "/trap" } : {});
+          send(res, 201, body);
+        } });
+        const binding = await enroll(remote);
+        const job = await enqueue(binding, "sale");
+        const policy = enabled ? continuation(binding) : undefined;
+        const instance = worker(t, binding, { continuation: policy });
+        instance.start();
+        const final = await workState(binding, job, enabled ? "delivered" : "outcome_unknown");
+        await instance.stop();
+        assert.equal(remote.posts.length, enabled ? 2 : 1);
+        assert.equal(remote.preflights.length, remote.posts.length);
+        assert.ok(remote.posts.every(post => post.text === vectors.get("sale").frozen.bodyUtf8));
+        assert.deepEqual((await attempts(binding, job)).map(attempt => attempt.outcome),
+          enabled ? ["unknown", "accepted"] : ["unknown"]);
+        assert.equal(final.receipt?.result ?? null, enabled ? "duplicate" : null);
+      }
+    }
+  });
+
+  await t.test("a definite rejection cannot erase prior ambiguity across restart", async t => {
+    const remote = await peer(t, { post(res, _raw, n) {
+      if (n === 1) return res.destroy();
+      send(res, 403, { detail: "synthetic scope rejection" });
+    } });
+    const binding = await enroll(remote);
+    const sale = await enqueue(binding, "sale");
+    const refund = await enqueue(binding, "refund", sale.jobId);
+    const policy = continuation(binding);
+    const instance = worker(t, binding, { continuation: policy });
+    instance.start();
+    await workState(binding, sale, "outcome_unknown");
+    await instance.stop();
+
+    let checked = false;
+    const restartStorage = { ...storage, async claimDue(scope) {
+      const claim = await storage.claimDue(scope);
+      checked = true;
+      return claim;
+    } };
+    const restarted = worker(t, binding, { continuation: policy }, restartStorage);
+    restarted.start();
+    await waitFor(() => checked);
+    await restarted.stop();
+    assert.equal(remote.posts.length, 2);
+    assert.equal(remote.preflights.length, 2);
+    const row = await observation(binding, sale);
+    assert.equal(row.uncertain, true);
+    assert.equal(row.permits, 2);
+    assert.deepEqual((await attempts(binding, sale)).map(attempt => attempt.outcome), ["unknown", "rejected"]);
+    assert.equal((await observation(binding, refund)).state, "waiting_dependency");
+    assert.deepEqual(await attempts(binding, refund), []);
+  });
+
+  await t.test("throwing and rejecting diagnostic observers leave durable delivery intact", async t => {
+    for (const asynchronous of [false, true]) {
+      const remote = await peer(t, { post(res, _raw, n) {
+        if (n === 1) return send(res, 429, {}, { "retry-after": "0" });
+        if (n === 2) return res.destroy();
+        reply(res, "sale", "duplicate");
       } });
       const binding = await enroll(remote);
-      const job = await enqueue(binding, "sale");
-      const refund = await enqueue(binding, "refund", job.jobId);
+      const sale = await enqueue(binding, "sale");
       const events = [];
-      const instance = worker(t, binding, { onDiagnostic: event => events.push(event) });
+      const fail = event => {
+        events.push(event);
+        throw new Error("synthetic observer exception");
+      };
+      const onDiagnostic = asynchronous ? async event => { await Promise.resolve(); fail(event); } : fail;
+      let storageFailed = false;
+      const adapter = { ...storage, claimDue(scope) {
+        if (storageFailed) return storage.claimDue(scope);
+        storageFailed = true;
+        return Promise.reject(new DurableError("storage_unavailable"));
+      } };
+      const instance = worker(t, binding, { continuation: continuation(binding), onDiagnostic }, adapter);
       instance.start();
-      await workState(binding, job, state);
-      assert.equal((await queue.getJob(binding.id, refund.jobId)).state, "waiting_dependency");
-      assert.equal(remote.posts.length, 1);
-      assert.equal((await queue.getJob(binding.id, job.jobId)).receipt, null);
-      assert.doesNotMatch(JSON.stringify(events), /untrusted server detail|synthetic-worker-key|fixture-order/u);
+      const delivered = await workState(binding, sale, "delivered");
       await instance.stop();
+      assert.equal(delivered.receipt.result, "duplicate");
+      assert.equal(remote.posts.length, 3);
+      assert.equal(remote.preflights.length, 3);
+      assert.deepEqual((await attempts(binding, sale)).map(attempt => attempt.outcome), ["rejected", "unknown", "accepted"]);
+      assert.deepEqual(events, [
+        { reason: "storage_unavailable" }, { reason: "rate_limited", jobId: sale.jobId },
+        { reason: "dispatch_unknown", jobId: sale.jobId },
+      ]);
+      assert.ok(events.every(Object.isFrozen));
     }
   });
 
