@@ -1,6 +1,6 @@
 # VAT Engine SDK-JS — implementation plan
 
-**Status:** JS-00 through JS-07 verified · CORE-only Gate A accepted for `0.1.0-rc.3` · JS-08 accepted · JS-09 accepted · JS-10 ready for review · 2026-11-29
+**Status:** JS-00 through JS-07 verified · CORE-only Gate A accepted for `0.1.0-rc.3` · JS-08 accepted · JS-09 accepted · JS-10 accepted · JS-11 ready for review · 2026-11-29
 **Repository:** `VAT-Engine/sdk-js` · **Intended package:** `@vat-engine/sdk` (namespace pending)  
 **Requirements:** Approved Shared SDK Standard v1.0, reflected in the [public requirements extract](../contract/REQUIREMENTS.md) and the [pinned public contract](../contract/README.md).
 **Release model:** Independent Gate A for the direct HTTP client and Gate B for optional durable delivery, approved on 2026-11-28. Publication and hosted acceptance have separate evidence and authorization.
@@ -225,18 +225,77 @@ and blocked dependents through restart, and cover qualified exact-byte replay an
 Synchronous throws and rejected diagnostic promises leave delivery and receipt persistence intact
 under Node's strict unhandled-rejection mode.
 
-The continuation and observer follow-up awaits independent review. Hosted qualification and a
-deployment-specific continuation policy remain open for Gate B. JS-11 owns compaction, upgrade/rollback qualification
-and operational reconciliation. [Worker instructions](../packages/durable/README.md#run-the-worker)
+Independent review and owner acceptance cover all four findings at
+`bb3a4e148aee3a160c2ee6d98abced9be41ecb4b`. All 14 PR checks passed. PostgreSQL passed
+15 enqueue and 23 worker tests on Node 22, 24 and 26. Both automated reviews completed on
+that exact HEAD. The merge `d7ba33cc92c1572fe26228714a32f2a5f52f63c0` retained reviewed
+tree `fe731eb0b2069cd255d9ff735efef5a646e07692`. Merged-main
+[Verify](https://github.com/VAT-Engine/sdk-js/actions/runs/46272836488) and
+[CodeQL](https://github.com/VAT-Engine/sdk-js/actions/runs/46272836535) passed. All four Todoist
+findings are closed and retain the exact review evidence.
+[Security review](https://github.com/VAT-Engine/sdk-js/pull/25#issuecomment-7257166856)
+
+Hosted qualification and a deployment-specific continuation policy remain open for Gate B.
+JS-11 owns compaction, upgrade and rollback qualification, and operational reconciliation. [Worker instructions](../packages/durable/README.md#run-the-worker)
 
 ### JS-11 — Failure handling, upgrades and operations
 
 **Objective:** Qualify failure handling, record upgrades and operations.  
 **Dependencies:** JS-10 worker and JS-09 persisted record design.
 
-- [ ] Queue status/metrics and sanitized observability, permanent failure/dead-letter/manual retry with original identity; pause for unknown outcomes, expired safety window or unavailable verification.
-- [ ] Versioned record readers, compatibility migration, rolling upgrade/rollback policy and unknown/corrupt record quarantine. Test SDK A → B with previously accepted but unacknowledged sale, same bytes and duplicate UUID, then linked refund. Keep dedupe/receipt identity across upgrades.
-**Acceptance:** no silent loss, rewrite or rerouting; documented retention, failure recovery and safe manual workflows; supported storage security and worker lifecycle proven.
+- [x] Binding-scoped status, bounded job pages/statistics, sanitized diagnostics and permanent
+  failure holds. Audited recovery actions preserve scope, immutable request and budgets.
+  Unknown effects require a verified receipt or reviewed, single-use exact-byte replay.
+- [x] Versioned compaction verifies retained admission metadata and receipt integrity before
+  dependency freeze or same-job recovery. Retain identity, original-sale facts, receipts, attempt
+  history, high-water marks and capacity accounting. Quarantine unverifiable records and atomically
+  hold enqueue for the affected binding. Release requires independently reviewed reconciliation,
+  valid retained proofs and operator audit evidence.
+- [x] Transactional v3 → v5 migration, serializer compatibility and coordinated upgrade and
+  rollback procedure. Stop old workers before migrating. A staged migration killed before COMMIT
+  leaves v3 readable. After COMMIT, the v3 binaries reject reads and claims.
+- [x] Isolated backup/restore drill with paused admission and dispatch, a new generation, stale lease
+  rejection and audited recovery of a remote effect after the backup.
+
+**Local verification:** PostgreSQL 18.7, Node 26.13.1 and npm 11.20.0 passed 15 enqueue,
+23 worker and 6 operations/upgrade/restore tests with independent package installs and
+controlled HTTPS. Generation, lint, all 162 Direct tests, 13 Python contract tests and packed
+ESM/CommonJS/TypeScript consumers passed. The CORE contract SHA-256 is
+`55486627750498566b07bfb09941ffaea5772fe06657879ce6793c86f8d0502e`.
+
+The upgrade runner builds SDK A from the accepted JS-10 merge
+`d7ba33cc92c1572fe26228714a32f2a5f52f63c0` and SDK B from this revision in separate
+directories. A loses the enqueue COMMIT acknowledgement, sends a sale that the peer accepts,
+and loses the response. B recovers the same job ID, rejects changed intent, sends the original
+serializer-1 bytes, receives the duplicate UUID and links its refund to that UUID. The peer
+records three POSTs and two effects. A fresh B record uses serializer 2. A separate drill
+restores a real PostgreSQL archive taken before the remote effect, verifies the retained attempt,
+reconciles the subsequently accepted receipt and delivers the linked refund exactly once.
+
+The review follow-up to [PR #26](https://github.com/VAT-Engine/sdk-js/pull/26) preserves the
+reviewed comparison and wire versions. Schema v5 adds an admission guard per enrolled binding.
+The regression corrupts the lookup key of a Compact v1 sale, stages quarantine COMMIT while four
+enqueues wait, then verifies one retained job and series, the same receipt and attempts, and no
+additional POSTs. An independent binding delivers during the held transaction. The hold survives
+a process restart and a restore containing the marker. Release rejects the corrupted key and
+requires an audited action after reconciliation. Stale claim snapshots cannot overwrite delivered
+or quarantined jobs after operator reconciliation. The oldest pending age uses PostgreSQL statement
+time and the same bounded sample as state counts. Empty and delivered-only samples return null.
+
+| Tested package | Version | Archive SHA-256 |
+| --- | --- | --- |
+| `@vat-engine/durable` A | `0.1.0-alpha.1` | `f10737d857a605c61756c91a1a7da1cc190614163f60b9947a42a41538703820` |
+| `@vat-engine/durable-postgres` A | `0.1.0-alpha.1` | `7d69058199e35fd544df4d4be00189e645c8ba7196795b8d28d09c79589128f2` |
+| `@vat-engine/durable` B | `0.1.0-alpha.2` | `b6db7cc33d2ca05a40ec0715ca3a3c906bc5ada2b009e18619449c163a05941b` |
+| `@vat-engine/durable-postgres` B | `0.1.0-alpha.2` | `6bdf0f9890ac580467d1799606ff38af1fe67a7a25ee58b453596bd6039c1b87` |
+| `@vat-engine/sdk` Direct | `0.1.0-rc.3` | `e0ecfacd050d6a31269756e704bcc60562f23c9f42a2656b86b4bb457c76ec38` |
+
+**Remaining acceptance:** Independent JS-11 review and later deployment-specific continuation
+qualification and hosted CORE pilot. If a restore loses required identity or attempt history,
+keep dispatch paused until authoritative recovery and independent review. Production recovery
+capacity and topology belong to the consuming application.
+[Operator procedures](../packages/durable-postgres/README.md#health-holds-and-recovery-actions) ·
+[Reproducible runner](../scripts/test-durable.sh)
 
 ### JS-12 — Gate B acceptance and release
 
@@ -265,8 +324,8 @@ Each checklist records scope and acceptance. Update this table after each milest
 | JS-07 | Accepted | `0.1.0-rc.3` / [#20](https://github.com/VAT-Engine/sdk-js/pull/20) | Owner accepted CORE-only Gate A on 2026-11-29. The independently reviewed archive reproduced byte for byte from merged main. RC.1 and RC.2 retain their historical qualification records. [Final acceptance](GATE_A_EVIDENCE.md#final-owner-acceptance) |
 | JS-08 | Accepted | `7e946b79c35825137fa1632f03b6d8c532fc2643` / [#23](https://github.com/VAT-Engine/sdk-js/pull/23) | Reviewed tree and merged-main checks verified. All three P2 design findings are closed. Runtime guarantees require milestone-specific tests. Destructive cleanup is deferred to JS-11. |
 | JS-09 | Accepted | `2e671f4476cc3a4f5d63de6f8a9b591920272968` / [#24](https://github.com/VAT-Engine/sdk-js/pull/24) | Reviewed tree, security review and merged-main checks verified. All three JS-09 findings closed. |
-| JS-10 | Ready for review | [Worker evidence](#js-10--worker-retries-and-dependencies) | PostgreSQL and controlled native HTTPS verification passed. Independent review and later Gate B qualification are pending. |
-| JS-11 | Planned | — / — | Failure handling, compatibility and recovery evidence pending. |
+| JS-10 | Accepted | `d7ba33cc92c1572fe26228714a32f2a5f52f63c0` / [#25](https://github.com/VAT-Engine/sdk-js/pull/25) | Reviewed tree, merged-main checks and all four closed findings verified. Hosted Gate B qualification remains pending. |
+| JS-11 | Ready for review | [Operations evidence](#js-11--failure-handling-upgrades-and-operations) | Local PostgreSQL and HTTPS evidence covers manual recovery, package upgrade, interrupted migration and restore. Independent review pending. |
 | JS-12 | Planned | — / — | Gate B acceptance, pilot and release authorization pending. |
 
 The [PR #6 fixture follow-up](https://github.com/VAT-Engine/sdk-js/pull/6#discussion_r4726920232) verifies `400 missing_price_includes_vat` for both omitted and null amount-basis flags. The contract verifier and all seven tooling tests passed with the refreshed fixture digest.

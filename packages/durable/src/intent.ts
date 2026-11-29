@@ -81,7 +81,7 @@ function canonicalBinding(binding: CanonicalBinding): CanonicalBinding {
   return { baseUrl: binding.baseUrl, contextId: binding.contextId, environment: binding.environment };
 }
 
-function domainHash(kind: "intent" | "request" | "receipt", text: string): Promise<string> {
+function domainHash(kind: "intent" | "request" | "receipt" | "compacted", text: string): Promise<string> {
   return sha256Hex(utf8.encode("vat-engine.durable." + kind + ".v1\0" + text));
 }
 
@@ -174,7 +174,9 @@ export function snapshotIntent(input: CommittedSupplyIntent) {
 
 export async function prepareIntent(binding: TrustedBinding, snapshot: ReturnType<typeof snapshotIntent>): Promise<PreparedIntent> {
   try {
-    const { bodyUtf8, body, identity, facts, state } = snapshot;
+    const { body, identity, facts, state } = snapshot;
+    // Serializer v2 gives fresh records canonical wire key order. Comparison remains v1.
+    const bodyUtf8 = canonical(body);
     const { saleJobId } = identity;
     const canonicalIntent = canonical({
       operation, binding: canonicalBinding(binding), semanticHeaders: semanticHeaders(binding), body,
@@ -186,7 +188,7 @@ export async function prepareIntent(binding: TrustedBinding, snapshot: ReturnTyp
     return {
       binding, identity, facts, state,
       envelope: {
-        envelopeVersion: 1, normalizationVersion: 1, comparisonVersion: 1, serializerVersion: 1, wireVersion: 1,
+        envelopeVersion: 1, normalizationVersion: 1, comparisonVersion: 1, serializerVersion: 2, wireVersion: 1,
         contractSha256, intentSha256, canonicalIntent, bodyUtf8, bodySha256, frozen,
       },
     };
@@ -206,7 +208,7 @@ export function receiptSha256(binding: TrustedBinding, job: StoredJob, receipt: 
       sourceProfileId !== job.identity.sourceProfileId || revision !== job.identity.revision ||
       eventType !== job.identity.eventType || supplyDate !== job.facts.supplyDate ||
       !uuid.test(attemptId) || !uuid.test(generation) || !/^[1-9]\d*$/u.test(epoch) ||
-      !shaPattern.test(requestSha256) || requestSha256 !== job.envelope.frozen?.requestSha256) {
+      !shaPattern.test(requestSha256) || requestSha256 !== (job.envelope.frozen?.requestSha256 ?? job.compactedIntegrity?.requestSha256)) {
     throw new DurableError("corrupt_record");
   }
   return domainHash("receipt", canonical({
@@ -229,23 +231,47 @@ async function verifyReceipt(binding: TrustedBinding, job: StoredJob): Promise<v
   }
 }
 
+/** Seal only after validating the full record. The receipt proof remains independently verifiable. */
+export function compactedSha256(binding: TrustedBinding, job: StoredJob, requestSha256: string): Promise<string> {
+  const { envelopeVersion, normalizationVersion, comparisonVersion, serializerVersion, wireVersion,
+    contractSha256, intentSha256, bodySha256 } = job.envelope;
+  if (!job.receiptIntegrity || !job.receipt || !shaPattern.test(requestSha256) ||
+      !shaPattern.test(intentSha256) || !shaPattern.test(bodySha256)) throw new DurableError("corrupt_record");
+  return domainHash("compacted", canonical({
+    binding: { id: binding.id, ...canonicalBinding(binding) },
+    jobId: job.jobId,
+    identity: job.identity,
+    facts: job.facts,
+    envelopeVersion, normalizationVersion, comparisonVersion, serializerVersion, wireVersion,
+    contractSha256, intentSha256, bodySha256, requestSha256,
+    receiptSha256: job.receiptIntegrity.sha256,
+  }));
+}
+
 /** Fail closed for unknown record versions, corrupted bytes and invalid retained receipts. */
 export async function verifyStoredJob(binding: TrustedBinding, job: StoredJob): Promise<void> {
   const { envelope, identity, facts } = job;
   if (envelope.envelopeVersion !== 1 || envelope.normalizationVersion !== 1 || envelope.comparisonVersion !== 1 ||
-      envelope.serializerVersion !== 1 || envelope.wireVersion !== 1 || envelope.contractSha256 !== contractSha256) {
+      ![1, 2].includes(envelope.serializerVersion) || envelope.wireVersion !== 1 || envelope.contractSha256 !== contractSha256) {
     throw new DurableError("unsupported_record");
   }
   const stored = envelope.canonicalIntent;
-  // JS-11 owns the independently verifiable compacted metadata format.
-  if (stored === null && envelope.bodyUtf8 === null && envelope.frozen === null && job.state === "delivered") {
+  const compacted = stored === null && envelope.bodyUtf8 === null && envelope.frozen === null;
+  const proof = job.compactedIntegrity;
+  if ((compacted && proof?.version !== 1) || (proof != null && proof.version !== 1)) {
     throw new DurableError("unsupported_record");
   }
   if (job.receipt !== null && job.receiptIntegrity?.version !== 1) {
     throw new DurableError("unsupported_record");
   }
   try {
-    if (typeof stored !== "string" || !shaPattern.test(envelope.intentSha256) ||
+    if (compacted && proof) {
+      if (job.state !== "delivered" ||
+          await compactedSha256(binding, job, proof.requestSha256) !== proof.sha256) throw new TypeError();
+      await verifyReceipt(binding, job);
+      return;
+    }
+    if (proof != null || typeof stored !== "string" || !shaPattern.test(envelope.intentSha256) ||
         !shaPattern.test(envelope.bodySha256)) throw new TypeError();
     if (await domainHash("intent", stored) !== envelope.intentSha256) throw new TypeError();
     const parsed = record(exactTokens(stored));
@@ -286,6 +312,7 @@ export async function verifyStoredJob(binding: TrustedBinding, job: StoredJob): 
 /** Resolve only against the authoritative receipt for the previously verified sale anchor. */
 export async function freezeForDispatch(binding: TrustedBinding, job: StoredJob, originalId: string | null): Promise<FrozenSupply> {
   await verifyStoredJob(binding, job);
+  if (job.state === "delivered" || job.state === "quarantined") throw new DurableError("corrupt_record");
   if (job.identity.saleJobId === null) {
     if (!job.envelope.frozen || originalId !== null) throw new DurableError("corrupt_record");
     return job.envelope.frozen;

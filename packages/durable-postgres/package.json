@@ -1,6 +1,6 @@
 {
   "name": "@vat-engine/durable-postgres",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "private": true,
   "description": "Application-owned PostgreSQL 18 storage for VAT Engine durable delivery",
   "license": "MIT",
@@ -13,5 +13,5 @@
     }
   },
   "files": ["dist", "LICENSE"],
-  "peerDependencies": { "@vat-engine/durable": "0.1.0-alpha.1" }
+  "peerDependencies": { "@vat-engine/durable": "0.1.0-alpha.2" }
 }

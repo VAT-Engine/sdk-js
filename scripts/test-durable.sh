@@ -19,10 +19,31 @@ node_modules/.bin/tsc -p packages/durable-postgres
 npm pack ./packages/durable --ignore-scripts --pack-destination "$scratch" --json > "$scratch/durable-pack.json"
 npm pack ./packages/durable-postgres --ignore-scripts --pack-destination "$scratch" --json > "$scratch/postgres-pack.json"
 
-cp test/durable/{package.json,package-lock.json,postgres.test.mjs,process-enqueue.mjs,worker.test.mjs,process-worker.mjs,consumer.mts} "$scratch/"
+cp test/durable/{package.json,package-lock.json,postgres.test.mjs,process-enqueue.mjs,worker.test.mjs,operations.test.mjs,process-worker.mjs,process-upgrade.mjs,fixture-wire.mjs,consumer.mts} "$scratch/"
 cp contract/durable/v1/cases.json "$scratch/"
 (
   cd "$scratch"
+  npm ci --ignore-scripts --no-audit --no-fund
+  npm install --ignore-scripts --no-audit --no-fund --no-save ./*.tgz
+)
+
+# Build the approved JS-10 source independently. Keep its alpha.1 install separate from alpha.2.
+baseline=d7ba33cc92c1572fe26228714a32f2a5f52f63c0
+mkdir "$scratch/previous-source" "$scratch/previous"
+git archive "$baseline" | tar -x -C "$scratch/previous-source"
+cp test/durable/{package.json,package-lock.json,process-upgrade.mjs,process-worker.mjs} "$scratch/previous/"
+cp contract/durable/v1/cases.json "$scratch/previous/"
+(
+  cd "$scratch/previous-source"
+  npm ci --ignore-scripts --no-audit --no-fund
+  npm --prefix packages/durable ci --ignore-scripts --no-audit --no-fund
+  node_modules/.bin/tsc -p packages/durable
+  node_modules/.bin/tsc -p packages/durable-postgres
+  npm pack ./packages/durable --ignore-scripts --pack-destination "$scratch/previous" --json > "$scratch/previous/durable-pack.json"
+  npm pack ./packages/durable-postgres --ignore-scripts --pack-destination "$scratch/previous" --json > "$scratch/previous/postgres-pack.json"
+)
+(
+  cd "$scratch/previous"
   npm ci --ignore-scripts --no-audit --no-fund
   npm install --ignore-scripts --no-audit --no-fund --no-save ./*.tgz
 )
@@ -41,3 +62,4 @@ export DURABLE_TEST_PORT="${port##*:}"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
   -addext subjectAltName=IP:127.0.0.1 -keyout worker-key.pem -out worker-cert.pem 2>/dev/null
 NODE_EXTRA_CA_CERTS="$scratch/worker-cert.pem" node --unhandled-rejections=strict --test --test-timeout 120000 worker.test.mjs
+NODE_EXTRA_CA_CERTS="$scratch/worker-cert.pem" node --unhandled-rejections=strict --test --test-timeout 120000 operations.test.mjs

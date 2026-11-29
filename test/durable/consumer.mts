@@ -1,6 +1,6 @@
 import { Pool } from "pg";
 import { createDurableQueue, createDurableWorker, DurableError } from "@vat-engine/durable";
-import type { CommittedSupplyIntent } from "@vat-engine/durable";
+import type { CommittedSupplyIntent, DurableOperations } from "@vat-engine/durable";
 import { createPostgresStorage } from "@vat-engine/durable-postgres";
 
 const pool = new Pool();
@@ -39,3 +39,12 @@ const worker = createDurableWorker(storage, {
 });
 worker.start();
 await worker.stop(500);
+
+const ops: DurableOperations = storage.operations;
+const bindingId = "00000000-0000-4000-8000-000000000001";
+const jobId = "00000000-0000-4000-8000-000000000002";
+const metrics = await ops.statistics(bindingId, 100);
+const pending: number = metrics.states.waiting_dependency ?? 0;
+const status = await ops.inspect({ bindingId, jobId });
+const age: number | null = metrics.oldestPendingAgeMs;
+void [pending, age, metrics.admissionHeld, status?.reason];

@@ -10,6 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { URL } from "node:url";
 import { TextDecoder } from "node:util";
 import pg from "pg";
+import { fixtureWireV2 } from "./fixture-wire.mjs";
 import { DurableError, createDurableQueue, durableExecutionDefaults } from "@vat-engine/durable";
 import { createPostgresStorage } from "@vat-engine/durable-postgres";
 
@@ -146,12 +147,12 @@ test("packed PostgreSQL 18 durable enqueue", async t => {
     await assert.rejects(fault.migrate(), code("storage_unavailable"));
     assert.equal((await pool.query("SELECT to_regnamespace('vat_durable') AS schema")).rows[0].schema, null);
     await Promise.all([storage.migrate(), storage.migrate()]);
-    await pool.query("UPDATE vat_durable.schema_version SET version = 4");
+    await pool.query("UPDATE vat_durable.schema_version SET version = 6");
     try {
       await assert.rejects(storage.migrate(), code("unsupported_storage"));
       await assert.rejects(enrolled("unsupported"), code("unsupported_storage"));
     } finally {
-      await pool.query("UPDATE vat_durable.schema_version SET version = 3");
+      await pool.query("UPDATE vat_durable.schema_version SET version = 5");
     }
   });
 
@@ -189,8 +190,11 @@ test("packed PostgreSQL 18 durable enqueue", async t => {
     const { envelope } = await jobRow(binding.id, result.jobId);
     const vector = vectors.get("sale");
     assert.equal(envelope.intentSha256, vector.intentSha256);
-    assert.deepEqual(envelope.frozen, vector.frozen);
-    assert.equal(envelope.bodyUtf8, vector.inputBodyUtf8);
+    const expected = fixtureWireV2(vector.inputBodyUtf8);
+    assert.equal(envelope.serializerVersion, 2);
+    assert.equal(envelope.bodyUtf8, expected);
+    assert.equal(envelope.frozen.bodyUtf8, expected);
+    assert.equal(envelope.frozen.bodySha256, createHash("sha256").update(expected).digest("hex"));
     assert.deepEqual(await count(binding), { jobs: 1, series: 1 });
   });
 

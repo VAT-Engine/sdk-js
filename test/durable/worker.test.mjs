@@ -9,6 +9,7 @@ import process from "node:process";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
+import { fixtureWireV2 } from "./fixture-wire.mjs";
 import { DurableError, createDurableQueue, createDurableWorker, durableExecutionDefaults } from "@vat-engine/durable";
 import { createPostgresStorage } from "@vat-engine/durable-postgres";
 
@@ -161,7 +162,7 @@ test("real PostgreSQL and native HTTPS durable worker", async t => {
     assert.deepEqual(await instance.stop(800), { drained: true });
     assert.equal(remote.preflights.length, 1);
     assert.equal(remote.posts.length, 1);
-    assert.equal(remote.posts[0].text, vectors.get("sale").frozen.bodyUtf8);
+    assert.equal(remote.posts[0].text, fixtureWireV2(vectors.get("sale").frozen.bodyUtf8));
     assert.deepEqual((await pool.query("SELECT execution FROM vat_durable.worker_configuration")).rows[0].execution, execution);
   });
 
@@ -187,12 +188,12 @@ test("real PostgreSQL and native HTTPS durable worker", async t => {
     const effects = new Set();
     const remote = await peer(t, { post(res, raw, number) {
       if (number < 3) {
-        assert.equal(raw, vectors.get("sale").frozen.bodyUtf8);
+        assert.equal(raw, fixtureWireV2(vectors.get("sale").frozen.bodyUtf8));
         effects.add("sale");
         if (number === 1) return res.destroy();
         return reply(res, "sale", "duplicate");
       }
-      assert.equal(raw, vectors.get("refund").frozen.bodyUtf8);
+      assert.equal(raw, fixtureWireV2(vectors.get("refund").frozen.bodyUtf8));
       effects.add("refund");
       reply(res, "refund");
     } });
@@ -406,7 +407,7 @@ test("real PostgreSQL and native HTTPS durable worker", async t => {
         await instance.stop();
         assert.equal(remote.posts.length, enabled ? 2 : 1);
         assert.equal(remote.preflights.length, remote.posts.length);
-        assert.ok(remote.posts.every(post => post.text === vectors.get("sale").frozen.bodyUtf8));
+        assert.ok(remote.posts.every(post => post.text === fixtureWireV2(vectors.get("sale").frozen.bodyUtf8)));
         assert.deepEqual((await attempts(binding, job)).map(attempt => attempt.outcome),
           enabled ? ["unknown", "accepted"] : ["unknown"]);
         assert.equal(final.receipt?.result ?? null, enabled ? "duplicate" : null);
@@ -606,11 +607,11 @@ test("real PostgreSQL and native HTTPS durable worker", async t => {
     let unblock;
     const release = new Promise(resolve => { unblock = resolve; });
     const remote = await peer(t, { async post(res, text) {
-      if (text === vectors.get("sale").frozen.bodyUtf8) {
+      if (text === fixtureWireV2(vectors.get("sale").frozen.bodyUtf8)) {
         await release;
         return reply(res, "sale");
       }
-      if (text === vectors.get("sale-independent").frozen.bodyUtf8) {
+      if (text === fixtureWireV2(vectors.get("sale-independent").frozen.bodyUtf8)) {
         await release;
         return reply(res, "sale-independent");
       }
@@ -619,7 +620,7 @@ test("real PostgreSQL and native HTTPS durable worker", async t => {
         receipt.id = "00000000-0000-4000-8000-000000000031";
         return send(res, 201, receipt);
       }
-      assert.equal(text, vectors.get("sale-newer").frozen.bodyUtf8);
+      assert.equal(text, fixtureWireV2(vectors.get("sale-newer").frozen.bodyUtf8));
       reply(res, "sale-newer");
     } });
     const binding = await enroll(remote);
@@ -742,7 +743,7 @@ test("real PostgreSQL and native HTTPS durable worker", async t => {
       },
       post(res, raw, position) {
         const vector = position === 1 ? "sale" : "sale-newer";
-        assert.equal(raw, vectors.get(vector).frozen.bodyUtf8);
+        assert.equal(raw, fixtureWireV2(vectors.get(vector).frozen.bodyUtf8));
         reply(res, vector);
       },
     });
@@ -829,6 +830,8 @@ test("real PostgreSQL and native HTTPS durable worker", async t => {
     });
     assert.equal(result.reason, "unsupported_record");
     assert.equal(result.preflights, 0);
+    assert.equal((await storage.operations.statistics(binding.id)).admissionHeld, true);
+    await assert.rejects(enqueue(binding, "sale-independent"), { code: "admission_held" });
     assert.equal(remote.posts.length, 0);
   });
 });
