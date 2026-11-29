@@ -1,7 +1,7 @@
 # VAT Engine Durable PostgreSQL adapter
 
 Run the explicit `await storage.migrate()` with the consuming application's migration role against
-an application-owned PostgreSQL 18 database. Schema `vat_durable` version 1 requires UTF-8, a single
+an application-owned PostgreSQL 18 database. Schema `vat_durable` version 3 requires UTF-8, a single
 authoritative primary, logged tables, `fsync=on`, `full_page_writes=on` and
 `synchronous_commit=on`. Use a separate runtime role with schema USAGE, SELECT on all adapter
 relations, INSERT on binding, series, series_order and job, and the minimum column UPDATE privileges
@@ -81,12 +81,39 @@ is lost before the outbox is marked forwarded, repeat with the same input.
 
 Capacity limits apply per enrolled binding and count retained jobs, including delivered identities.
 The reference design intentionally keeps receipt, revision and original-sale facts indefinitely
-pending the reviewed retention policy. This milestone has no purge, compaction or receipt writer.
+pending the reviewed retention policy. This milestone has no purge or compaction.
 Compacted records return `unsupported_record` on reads, repeat admission and dependency validation
 until an independently verifiable format is implemented. Corrupt and unsupported records are
 preserved for reconciliation. Use scoped
 application storage, network/TLS settings, encrypted backups and restricted access for business facts.
 
 From the SDK repository, install the locked root tooling with `npm ci --ignore-scripts`, then run
-`bash scripts/test-durable.sh`. The test runner starts its own disposable PostgreSQL 18 instance and
-uses independently installed npm archives.
+`bash scripts/test-durable.sh`. The test runner starts a disposable PostgreSQL 18 instance and
+controlled HTTPS peers. It uses independently installed npm archives and a disposable test
+certificate generated with OpenSSL.
+
+## Worker storage
+
+Run the explicit migration before starting workers. Version 2 adds lease, attempt and scheduling
+state. Version 3 links each new receipt to its scoped accepted attempt and stores a versioned
+integrity digest. Both preserve immutable enqueue bytes. The reader verifies the digest against
+the binding, job, accepted attempt, frozen request digest and all receipt fields, including the
+UTC acceptance time at PostgreSQL precision. Pre-existing receipts without proof are preserved
+and return `unsupported_record`. The migration never constructs proof from legacy rows.
+The digest detects inconsistent persisted data. Database roles must protect the receipt and its
+integrity evidence from intentional modification.
+
+Stop existing processes during the migration. Mixed-version operation, production rollback and
+backup recovery are separate qualifications.
+
+The worker uses the adapter outside application transactions. Supply the same execution limits
+across workers of the logical queue. The first claim persists the limits, and incompatible
+settings cause further claims by that worker to fail closed. Claims and renewals acquire the
+same slot guard in generation → slot → family → job order. The claimant checks family occupancy
+again under the family guard. Use audited migration and runtime
+roles. In addition to enqueue permissions, the worker runtime needs to read the binding, job,
+ordering and receipt relations, lock generation and family rows, update execution state, write dispatch
+attempts and insert validated receipts through the adapter. The worker holds no connection across credential
+resolution, retry delay or HTTP. PostgreSQL time controls lease expiry, due work and send
+permits, while the worker also enforces its own monotonic invocation deadline.
+[PostgreSQL row locking](https://www.postgresql.org/docs/18/sql-select.html)

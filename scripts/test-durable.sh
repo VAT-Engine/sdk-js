@@ -19,7 +19,7 @@ node_modules/.bin/tsc -p packages/durable-postgres
 npm pack ./packages/durable --ignore-scripts --pack-destination "$scratch" --json > "$scratch/durable-pack.json"
 npm pack ./packages/durable-postgres --ignore-scripts --pack-destination "$scratch" --json > "$scratch/postgres-pack.json"
 
-cp test/durable/{package.json,package-lock.json,postgres.test.mjs,process-enqueue.mjs,consumer.mts} "$scratch/"
+cp test/durable/{package.json,package-lock.json,postgres.test.mjs,process-enqueue.mjs,worker.test.mjs,process-worker.mjs,consumer.mts} "$scratch/"
 cp contract/durable/v1/cases.json "$scratch/"
 (
   cd "$scratch"
@@ -34,3 +34,10 @@ port=$(docker port "$container" 5432/tcp)
 export DURABLE_TEST_PORT="${port##*:}" DURABLE_TEST_CONTAINER="$container"
 cd "$scratch"
 node --test --test-timeout 120000 postgres.test.mjs
+
+# The enqueue suite restarts PostgreSQL. Rediscover the ephemeral published port.
+port=$(docker port "$container" 5432/tcp)
+export DURABLE_TEST_PORT="${port##*:}"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
+  -addext subjectAltName=IP:127.0.0.1 -keyout worker-key.pem -out worker-cert.pem 2>/dev/null
+NODE_EXTRA_CA_CERTS="$scratch/worker-cert.pem" node --unhandled-rejections=strict --test --test-timeout 120000 worker.test.mjs

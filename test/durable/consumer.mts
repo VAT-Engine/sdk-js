@@ -1,5 +1,5 @@
 import { Pool } from "pg";
-import { createDurableQueue, DurableError } from "@vat-engine/durable";
+import { createDurableQueue, createDurableWorker, DurableError } from "@vat-engine/durable";
 import type { CommittedSupplyIntent } from "@vat-engine/durable";
 import { createPostgresStorage } from "@vat-engine/durable-postgres";
 
@@ -29,3 +29,13 @@ try {
     void code;
   }
 }
+
+const worker = createDurableWorker(storage, {
+  bindingIds: ["00000000-0000-4000-8000-000000000001"],
+  resolveCredential: async (_reference, signal) => {
+    signal.throwIfAborted();
+    return "synthetic-consumer-key";
+  },
+});
+worker.start();
+await worker.stop(500);

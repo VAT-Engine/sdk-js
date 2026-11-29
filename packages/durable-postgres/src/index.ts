@@ -1,8 +1,9 @@
 import { DurableError, verifyStoredJob } from "@vat-engine/durable/storage";
 import type {
-  BindingEnrollment, DurableStorage, PreparedIntent, StoredJob, TrustedBinding,
+  BindingEnrollment, DurableStorage, DurableWorkerStorage, PreparedIntent, StoredJob, TrustedBinding,
 } from "@vat-engine/durable/storage";
-import { migrationV1, schemaVersion } from "./migration.js";
+import { migrationV1, migrationV2, migrationV3, schemaVersion } from "./migration.js";
+import { receiptTimestampFormat, workerCommands } from "./worker-commands.js";
 
 /** A checked-out transaction client. Compatible with node-postgres without owning a driver. */
 export interface PostgresClient {
@@ -13,7 +14,7 @@ export interface PostgresPool {
   connect(): Promise<PostgresClient & { release(destroy?: boolean): void }>;
 }
 
-export interface PostgresDurableStorage extends DurableStorage {
+export interface PostgresDurableStorage extends DurableStorage, DurableWorkerStorage {
   /** Explicit, transactional installation. Run with the application's migration role. */
   migrate(): Promise<void>;
   /** Use a READ COMMITTED transaction with positive lock and statement timeouts up to 5s and 15s. */
@@ -40,10 +41,18 @@ const jobSelect = `SELECT j.id AS "jobId", j.state, j.envelope,
   jsonb_build_object('currency', j.currency, 'supplyKind', j.supply_kind, 'supplyDate', j.supply_date) AS facts,
   CASE WHEN r.job_id IS NOT NULL THEN jsonb_build_object('id', r.remote_id, 'httpStatus', r.http_status,
     'result', r.result, 'sourceProfileId', s.source_profile_id::text, 'revision', j.revision::text,
-    'eventType', s.event_type, 'supplyDate', j.supply_date, 'acceptedAt', r.accepted_at) END AS receipt
+    'eventType', s.event_type, 'supplyDate', j.supply_date,
+    'acceptedAt', to_char(r.accepted_at AT TIME ZONE 'UTC', '${receiptTimestampFormat}')) END AS receipt,
+  CASE WHEN r.integrity_version IS NOT NULL THEN jsonb_build_object(
+    'version', r.integrity_version, 'sha256', r.integrity_sha256, 'attempt',
+    CASE WHEN accepted.id IS NOT NULL THEN jsonb_build_object('id', accepted.id, 'generation', accepted.generation,
+      'epoch', accepted.lease_epoch::text, 'requestSha256', accepted.request_digest) END) END AS "receiptIntegrity"
   FROM vat_durable.job j
   JOIN vat_durable.series s ON (s.binding_id, s.id) = (j.binding_id, j.series_id)
-  LEFT JOIN vat_durable.receipt r ON (r.binding_id, r.job_id) = (j.binding_id, j.id)`;
+  LEFT JOIN vat_durable.receipt r ON (r.binding_id, r.job_id) = (j.binding_id, j.id)
+  LEFT JOIN vat_durable.dispatch_attempt accepted
+    ON (accepted.binding_id, accepted.job_id, accepted.id) = (r.binding_id, r.job_id, r.attempt_id)
+    AND accepted.outcome = 'accepted'`;
 
 async function one<Row>(client: PostgresClient, sql: string, parameters?: unknown[]): Promise<Row | null> {
   return (await client.query(sql, parameters)).rows[0] as Row | undefined ?? null;
@@ -196,11 +205,13 @@ async function enqueue(client: PostgresClient, intent: PreparedIntent): Promise<
 
 type Transaction = <T>(operation: (client: PostgresClient) => Promise<T>) => Promise<T>;
 
+const readBinding = (client: PostgresClient, id: string): Promise<TrustedBinding | null> => one(client,
+  `SELECT ${bindingColumns} FROM vat_durable.binding WHERE id = $1`, [id]);
+
 function connectionStorage(transaction: Transaction): DurableStorage {
   return {
     enrollBinding: input => transaction(client => enroll(client, input)),
-    findBinding: id => transaction(client => one(client,
-      `SELECT ${bindingColumns} FROM vat_durable.binding WHERE id = $1`, [id])),
+    findBinding: id => transaction(client => readBinding(client, id)),
     enqueue: intent => transaction(client => enqueue(client, intent)),
     findJob: (bindingId, jobId) => transaction(client => findJob(client, bindingId, jobId)),
   };
@@ -210,7 +221,8 @@ function storageError(error: unknown): DurableError {
   return error instanceof DurableError ? error : new DurableError("storage_unavailable");
 }
 
-async function pooled<T>(pool: PostgresPool, operation: (client: PostgresClient) => Promise<T>, schema: boolean): Promise<T> {
+async function pooled<T>(pool: PostgresPool, operation: (client: PostgresClient) => Promise<T>, schema: boolean,
+  budgetMs = statementTimeoutMs): Promise<T> {
   let client;
   try {
     client = await pool.connect();
@@ -220,8 +232,11 @@ async function pooled<T>(pool: PostgresPool, operation: (client: PostgresClient)
   let destroy = false;
   try {
     await client.query("BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE");
-    await client.query(`SET LOCAL lock_timeout = '${lockTimeoutMs}ms'`);
-    await client.query(`SET LOCAL statement_timeout = '${statementTimeoutMs}ms'`);
+    const lock = Math.min(lockTimeoutMs, budgetMs);
+    const statement = Math.min(statementTimeoutMs, budgetMs);
+    if (!Number.isSafeInteger(lock) || !Number.isSafeInteger(statement) || lock < 1) throw new DurableError("unsupported_storage");
+    await client.query(`SET LOCAL lock_timeout = '${lock}ms'`);
+    await client.query(`SET LOCAL statement_timeout = '${statement}ms'`);
     await assertPrimary(client);
     if (schema) await assertSchema(client);
     const result = await operation(client);
@@ -287,14 +302,19 @@ async function withSavepoint<T>(client: PostgresClient, operation: (client: Post
 export function createPostgresStorage(pool: PostgresPool): PostgresDurableStorage {
   return Object.freeze({
     ...connectionStorage(operation => pooled(pool, operation, true)),
+    ...workerCommands((operation, budgetMs) => pooled(pool, operation, true, budgetMs), readBinding, findJob),
     migrate() {
       return pooled(pool, async client => {
         // Disjoint from application locks when using the documented dedicated namespace.
         await client.query("SELECT pg_advisory_xact_lock(1447121988, 1)");
         const namespace = await one<{ exists: boolean }>(client,
           "SELECT to_regnamespace('vat_durable') IS NOT NULL AS exists");
-        if (namespace?.exists) await assertSchema(client);
-        else await client.query(migrationV1);
+        if (!namespace?.exists) await client.query(migrationV1);
+        const version = await one<{ version: number }>(client,
+          "SELECT version FROM vat_durable.schema_version WHERE singleton");
+        if (version?.version === 1) await client.query(migrationV2);
+        if (version?.version === 1 || version?.version === 2) await client.query(migrationV3);
+        await assertSchema(client);
       }, false);
     },
     inTransaction(client: PostgresClient) {

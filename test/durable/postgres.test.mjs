@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { URL } from "node:url";
 import { TextDecoder } from "node:util";
 import pg from "pg";
-import { DurableError, createDurableQueue } from "@vat-engine/durable";
+import { DurableError, createDurableQueue, durableExecutionDefaults } from "@vat-engine/durable";
 import { createPostgresStorage } from "@vat-engine/durable-postgres";
 
 const fixtures = JSON.parse(readFileSync(new URL("./cases.json", import.meta.url), "utf8"));
@@ -146,12 +146,12 @@ test("packed PostgreSQL 18 durable enqueue", async t => {
     await assert.rejects(fault.migrate(), code("storage_unavailable"));
     assert.equal((await pool.query("SELECT to_regnamespace('vat_durable') AS schema")).rows[0].schema, null);
     await Promise.all([storage.migrate(), storage.migrate()]);
-    await pool.query("UPDATE vat_durable.schema_version SET version = 2");
+    await pool.query("UPDATE vat_durable.schema_version SET version = 4");
     try {
       await assert.rejects(storage.migrate(), code("unsupported_storage"));
       await assert.rejects(enrolled("unsupported"), code("unsupported_storage"));
     } finally {
-      await pool.query("UPDATE vat_durable.schema_version SET version = 1");
+      await pool.query("UPDATE vat_durable.schema_version SET version = 3");
     }
   });
 
@@ -496,21 +496,20 @@ test("packed PostgreSQL 18 durable enqueue", async t => {
     const original = await jobRow(own.id, sale.jobId);
     const remote = vectors.get("sale").responses.accepted;
     const receiptId = JSON.parse(remote.bodyUtf8).id;
-    // Seed a synthetic delivered record in the disposable database to exercise JS-09 reads.
-    // Delivery, compaction and receipt writes belong to future milestones.
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-      await client.query(`INSERT INTO vat_durable.receipt (binding_id,job_id,remote_id,http_status,result,accepted_at)
-        VALUES ($1,$2,$3,201,'imported',clock_timestamp())`, [own.id, sale.jobId, receiptId]);
-      await client.query("UPDATE vat_durable.job SET state = 'delivered' WHERE (binding_id,id) = ($1,$2)",
-        [own.id, sale.jobId]);
-      await client.query("UPDATE vat_durable.series_order SET dispatch_high_water = $3 WHERE (binding_id,series_id) = ($1,$2)",
-        [own.id, original.series_id, original.revision]);
-      await client.query("COMMIT");
-    } finally {
-      client.release();
-    }
+    // Persist the synthetic receipt through the same atomic completion path used by JS-10.
+    const scope = { bindingIds: [own.id], execution: durableExecutionDefaults };
+    const claim = await storage.claimDue(scope);
+    assert.equal(claim.job.jobId, sale.jobId);
+    assert.equal(await storage.startPreflight(claim.lease, scope), true);
+    const attempt = { id: "00000000-0000-4000-8000-000000000024", requestSha256: claim.job.envelope.frozen.requestSha256 };
+    assert.equal((await storage.beginDispatch(claim.lease, scope, attempt, 10_000, 5000)).kind, "confirmed");
+    assert.equal(await storage.finish(claim.lease, scope, {
+      kind: "delivered", attemptId: attempt.id, receipt: {
+        id: receiptId, httpStatus: 201, result: "imported",
+        sourceProfileId: claim.job.identity.sourceProfileId, revision: original.revision,
+        eventType: "sale", supplyDate: original.supply_date,
+      },
+    }), true);
     const duplicate = runChild(own, "sale-padded");
     assert.equal(duplicate.jobId, sale.jobId);
     assert.equal(duplicate.receipt.id, receiptId);
