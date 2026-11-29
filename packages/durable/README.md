@@ -14,8 +14,11 @@ URL, including its path prefix, as part of the identity.
 Use the verified binding ID to enqueue sales and corrections. Supply bigint or safe integer values
 for int64 fields. A correction supplies a local `saleJobId` for the exact original sale revision.
 Capture source facts, including supplier establishment and dispatch, when recording the business event.
-When a historical fact depends on a mutable Source Profile default, the job enters `needs_attention`.
-A correction whose sale has no receipt enters `waiting_dependency`.
+An omitted or effectively blank country leaves the job in `needs_attention`. The check uses the
+CORE whitespace and assigned ISO alpha-2 rules. Invalid country input is rejected. Supplied values
+remain unchanged in the immutable intent, and enqueue never looks up mutable Source Profile defaults.
+A correction whose sale has no receipt enters `waiting_dependency` once its historical facts are
+complete.
 
 Enqueue issues zero API calls. An identical normalized intent returns the original job and retained
 status even at capacity. On `local_outcome_unknown`, retry exactly the same intent on the authoritative

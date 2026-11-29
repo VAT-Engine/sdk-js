@@ -5,6 +5,7 @@ import { decodeRequestJson, encodeRequestJson } from "../../../src/exact-json.js
 import { normalizeBase } from "../../../src/http-request.js";
 import { normalizeSupplyReferences } from "../../../src/supply-references.js";
 import { committedSupplySchema, contractSha256 } from "./committed-supply-schema.js";
+import { hasExplicitCountry } from "./historical-country.js";
 import type { FrozenSupply, PreparedIntent, StoredJob, SupplyFacts, SupplyIdentity } from "./storage.js";
 import { DurableError } from "./types.js";
 import type { BindingEnrollment, CommittedSupplyIntent, SupplyEventType, SupplyKind, TrustedBinding } from "./types.js";
@@ -150,8 +151,10 @@ function validateBody(bodyUtf8: string, saleJobId: string | null): Record<string
   return tokens;
 }
 
-function missingHistoricalFacts(event: Record<string, unknown>): boolean {
-  return event.supplier_establishment_country === undefined || event.dispatch_country === undefined;
+function hasHistoricalFacts(event: Record<string, unknown>): boolean {
+  const supplier = hasExplicitCountry(event.supplier_establishment_country);
+  const dispatch = hasExplicitCountry(event.dispatch_country);
+  return supplier && dispatch;
 }
 
 export function snapshotIntent(input: CommittedSupplyIntent) {
@@ -161,7 +164,7 @@ export function snapshotIntent(input: CommittedSupplyIntent) {
     const bodyUtf8 = encodeRequestJson(operation, media, normalizeSupplyReferences(candidate));
     const body = validateBody(bodyUtf8, saleJobId);
     const { identity, facts } = identityAndFacts(bodyUtf8, saleJobId);
-    const state = missingHistoricalFacts(record(body.event)) ? "needs_attention" :
+    const state = !hasHistoricalFacts(record(body.event)) ? "needs_attention" :
       saleJobId === null ? "queued" : "waiting_dependency";
     return { bodyUtf8, body, identity, facts, state } as const;
   } catch {
@@ -214,19 +217,21 @@ export async function verifyStoredJob(binding: TrustedBinding, job: StoredJob): 
       envelope.serializerVersion !== 1 || envelope.wireVersion !== 1 || envelope.contractSha256 !== contractSha256) {
     throw new DurableError("unsupported_record");
   }
+  const stored = envelope.canonicalIntent;
+  // JS-11 owns the independently verifiable compacted metadata format.
+  if (stored === null && envelope.bodyUtf8 === null && envelope.frozen === null && job.state === "delivered") {
+    throw new DurableError("unsupported_record");
+  }
   try {
     verifyReceipt(job);
-    if (!shaPattern.test(envelope.intentSha256) || !shaPattern.test(envelope.bodySha256)) throw new TypeError();
-    const stored = envelope.canonicalIntent;
-    if (stored === null) {
-      if (job.state !== "delivered" || envelope.frozen !== null || envelope.bodyUtf8 !== null) throw new TypeError();
-      return;
-    }
+    if (typeof stored !== "string" || !shaPattern.test(envelope.intentSha256) ||
+        !shaPattern.test(envelope.bodySha256)) throw new TypeError();
     if (await domainHash("intent", stored) !== envelope.intentSha256) throw new TypeError();
     const parsed = record(exactTokens(stored));
     if (typeof envelope.bodyUtf8 !== "string" ||
         await sha256Hex(utf8.encode(envelope.bodyUtf8)) !== envelope.bodySha256) throw new TypeError();
     const body = validateBody(envelope.bodyUtf8, identity.saleJobId);
+    if (!hasHistoricalFacts(record(body.event)) && job.state !== "needs_attention") throw new TypeError();
     const encoded = canonical(body);
     if (canonical(parsed.body) !== encoded) throw new TypeError();
     const expected = canonical({

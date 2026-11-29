@@ -16,7 +16,7 @@ export interface PostgresPool {
 export interface PostgresDurableStorage extends DurableStorage {
   /** Explicit, transactional installation. Run with the application's migration role. */
   migrate(): Promise<void>;
-  /** Use an existing READ COMMITTED transaction. The application owns COMMIT and ROLLBACK. */
+  /** Use a READ COMMITTED transaction with positive lock and statement timeouts up to 5s and 15s. */
   inTransaction(client: PostgresClient): DurableStorage;
 }
 
@@ -26,6 +26,9 @@ interface Series {
   saleJobId: string | null;
   familyId: string;
 }
+
+const lockTimeoutMs = 5_000;
+const statementTimeoutMs = 15_000;
 
 const bindingColumns = `id, base_url AS "baseUrl", context_id AS "contextId", environment,
   credential_ref AS "credentialRef", max_retained_jobs AS "maxRetainedJobs"`;
@@ -58,6 +61,15 @@ async function assertPrimary(client: PostgresClient): Promise<void> {
   if (!settings?.supported) throw new DurableError("unsupported_storage");
 }
 
+async function assertTransactionTimeouts(client: PostgresClient): Promise<void> {
+  const settings = await one<{ supported: boolean }>(client, `SELECT
+    (SELECT setting::integer FROM pg_catalog.pg_settings WHERE name = 'lock_timeout' AND unit = 'ms')
+      BETWEEN 1 AND $1
+    AND (SELECT setting::integer FROM pg_catalog.pg_settings WHERE name = 'statement_timeout' AND unit = 'ms')
+      BETWEEN 1 AND $2 AS supported`, [lockTimeoutMs, statementTimeoutMs]);
+  if (!settings?.supported) throw new DurableError("unsupported_storage");
+}
+
 async function assertSchema(client: PostgresClient): Promise<void> {
   const table = await one<{ exists: boolean }>(client,
     "SELECT to_regclass('vat_durable.schema_version') IS NOT NULL AS exists");
@@ -87,12 +99,13 @@ function findJob(client: PostgresClient, bindingId: string, jobId: string): Prom
 async function originalSaleFamily(client: PostgresClient, intent: PreparedIntent): Promise<string> {
   const jobId = intent.identity.saleJobId!;
   const sale = await findJob(client, intent.binding.id, jobId);
-  if (!sale || sale.identity.eventType !== "sale" || sale.identity.sourceProfileId !== intent.identity.sourceProfileId ||
+  if (!sale) throw new DurableError("invalid_dependency");
+  await verifyStoredJob(intent.binding, sale);
+  if (sale.identity.eventType !== "sale" || sale.identity.sourceProfileId !== intent.identity.sourceProfileId ||
       sale.facts.currency !== intent.facts.currency || sale.facts.supplyKind !== intent.facts.supplyKind ||
       sale.facts.supplyDate > intent.facts.supplyDate) {
     throw new DurableError("invalid_dependency");
   }
-  await verifyStoredJob(intent.binding, sale);
   const registration = await one<{ id: string; familyId: string }>(client, `SELECT s.id, s.family_id AS "familyId"
     FROM vat_durable.series s JOIN vat_durable.job j ON (j.binding_id, j.series_id) = (s.binding_id, s.id)
     WHERE (j.binding_id, j.id) = ($1,$2)`, [intent.binding.id, jobId]);
@@ -142,7 +155,7 @@ async function enqueue(client: PostgresClient, intent: PreparedIntent): Promise<
   if (series.eventType !== identity.eventType || series.saleJobId !== identity.saleJobId) {
     throw new DurableError("series_conflict");
   }
-  // Validate original-sale facts for every correction revision, including after receipt compaction.
+  // Validate the original sale's retained intent and facts for every correction revision.
   if (identity.saleJobId !== null && await originalSaleFamily(client, intent) !== series.familyId) {
     throw new DurableError("corrupt_record");
   }
@@ -207,8 +220,8 @@ async function pooled<T>(pool: PostgresPool, operation: (client: PostgresClient)
   let destroy = false;
   try {
     await client.query("BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE");
-    await client.query("SET LOCAL lock_timeout = '5s'");
-    await client.query("SET LOCAL statement_timeout = '15s'");
+    await client.query(`SET LOCAL lock_timeout = '${lockTimeoutMs}ms'`);
+    await client.query(`SET LOCAL statement_timeout = '${statementTimeoutMs}ms'`);
     await assertPrimary(client);
     if (schema) await assertSchema(client);
     const result = await operation(client);
@@ -254,6 +267,7 @@ async function withSavepoint<T>(client: PostgresClient, operation: (client: Post
   }
   try {
     await assertPrimary(client);
+    await assertTransactionTimeouts(client);
     await assertSchema(client);
     const result = await operation(client);
     await client.query("RELEASE SAVEPOINT vat_durable_operation");

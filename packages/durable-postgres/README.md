@@ -33,6 +33,8 @@ const binding = await queue.enrollBinding({
 const client = await pool.connect();
 try {
   await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+  await client.query("SET LOCAL lock_timeout = '5s'");
+  await client.query("SET LOCAL statement_timeout = '15s'");
   await saveApplicationSale(client, businessEvent);
   const local = createDurableQueue(storage.inTransaction(client));
   const provisional = await local.enqueue(binding.id, capturedCoreIntent);
@@ -47,10 +49,17 @@ client.release();
 ```
 
 The example's application functions capture business facts and own the transaction's commit identity.
-Use a checked-out client and await each operation before issuing another on that client. The adapter
-uses savepoints and keeps a returned job provisional until the outer commit. A separate application
-database should instead write an outbox row with an immutable captured intent in the business
-transaction. For example, the application can store a versioned intent as text beside the business
+Use a checked-out client and await each operation before issuing another on that client. The caller
+sets positive `lock_timeout` and `statement_timeout` up to 5s and 15s respectively. Session defaults
+or stricter transaction-local values are accepted. The adapter checks both limits within each
+savepoint and leaves caller settings intact. A failed SDK statement rolls back to that savepoint
+when the connection remains usable. A returned job stays provisional until the caller commits.
+These PostgreSQL limits govern lock waits and individual statements. The application owns the
+overall transaction and any client-side deadlines.
+[PostgreSQL timeout settings](https://www.postgresql.org/docs/18/runtime-config-client.html)
+
+For a separate application database, write an outbox row with an immutable captured intent in the
+business transaction. For example, the application can store a versioned intent as text beside the business
 row, then forward it after commit:
 
 ```ts
@@ -73,7 +82,9 @@ is lost before the outbox is marked forwarded, repeat with the same input.
 Capacity limits apply per enrolled binding and count retained jobs, including delivered identities.
 The reference design intentionally keeps receipt, revision and original-sale facts indefinitely
 pending the reviewed retention policy. This milestone has no purge, compaction or receipt writer.
-A corrupt or unsupported record causes a typed reconciliation error and is preserved. Use scoped
+Compacted records return `unsupported_record` on reads, repeat admission and dependency validation
+until an independently verifiable format is implemented. Corrupt and unsupported records are
+preserved for reconciliation. Use scoped
 application storage, network/TLS settings, encrypted backups and restricted access for business facts.
 
 From the SDK repository, install the locked root tooling with `npm ci --ignore-scripts`, then run

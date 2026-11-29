@@ -87,6 +87,17 @@ function alteredPool(query, released = () => {}) {
   };
 }
 
+async function setOwnedTimeouts(client, lock = "5s", statement = "15s") {
+  await client.query("SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $2, true)",
+    [lock, statement]);
+}
+
+async function ownedTimeouts(client) {
+  const { rows } = await client.query(`SELECT name, setting FROM pg_catalog.pg_settings
+    WHERE name IN ('lock_timeout', 'statement_timeout')`);
+  return Object.fromEntries(rows.map(({ name, setting }) => [name, Number(setting)]));
+}
+
 function runChild(binding, vector, captured = vectors.get(vector).inputBodyUtf8) {
   const result = spawnSync(process.execPath, ["process-enqueue.mjs", binding.id], {
     input: captured, encoding: "utf8", timeout: 15000,
@@ -247,12 +258,60 @@ test("packed PostgreSQL 18 durable enqueue", async t => {
     assert.equal((await queue.enqueue(own.id, missing)).state, "needs_attention");
   });
 
+  await t.test("historical countries stay explicit across a Source Profile default change", async () => {
+    const own = await enrolled("historical-facts");
+    // Synthetic Source Profile state. The enqueue API must stay independent of these defaults.
+    await pool.query("CREATE TABLE app_source_profile (supplier text, dispatch text); INSERT INTO app_source_profile VALUES ('DE','DE')");
+    const retained = [];
+    for (const field of ["supplier_establishment_country", "dispatch_country"]) {
+      for (const [n, value, state] of [
+        [0, undefined, "needs_attention"], [1, " \t", "needs_attention"],
+        [2, "\u0085\u2003", "needs_attention"], [3, "\u00a0\u3000", "needs_attention"],
+        [4, "FR", "queued"], [5, "de", "queued"], [6, "ıt", "queued"],
+      ]) {
+        const candidate = input("sale");
+        candidate.event.external_order_id = field + "-" + n;
+        candidate.event[field] = value;
+        const job = await queue.enqueue(own.id, candidate);
+        const { envelope } = await jobRow(own.id, job.jobId);
+        assert.equal(job.state, state);
+        assert.equal(JSON.parse(envelope.bodyUtf8).event[field], value);
+        assert.equal(envelope.frozen?.bodyUtf8, state === "queued" ? envelope.bodyUtf8 : undefined);
+        retained.push({ candidate, job, envelope });
+      }
+      for (const value of ["ZZ", "D ", "\uFEFF ", "ß "]) {
+        const candidate = input("sale");
+        candidate.event[field] = value;
+        await assert.rejects(queue.enqueue(own.id, candidate), code("invalid_intent"));
+      }
+    }
+    await pool.query("UPDATE app_source_profile SET supplier = 'NL', dispatch = 'NL'");
+    assert.deepEqual((await pool.query("SELECT * FROM app_source_profile")).rows, [{ supplier: "NL", dispatch: "NL" }]);
+    for (const { candidate, job, envelope } of retained) {
+      assert.deepEqual(await queue.enqueue(own.id, candidate), job);
+      assert.deepEqual((await jobRow(own.id, job.jobId)).envelope, envelope);
+    }
+    assert.deepEqual(await count(own), { jobs: 14, series: 14 });
+
+    const established = retained.find(({ job }) => job.state === "queued").job;
+    const correction = input("refund", established.jobId);
+    correction.event.dispatch_country = "\u0085\u2003";
+    const blocked = await queue.enqueue(own.id, correction);
+    assert.equal(blocked.state, "needs_attention");
+    // Simulate the prior classifier leaving the same immutable bytes eligible for dependency resolution.
+    await pool.query("UPDATE vat_durable.job SET state = 'waiting_dependency' WHERE (binding_id,id)=($1,$2)",
+      [own.id, blocked.jobId]);
+    await assert.rejects(queue.getJob(own.id, blocked.jobId), code("corrupt_record"));
+    await assert.rejects(queue.enqueue(own.id, correction), code("corrupt_record"));
+  });
+
   await t.test("transaction-owned enqueue, outbox rollback and durable relay retry", async () => {
     const own = await enrolled("outbox");
     await pool.query("CREATE TABLE app_sale (id text PRIMARY KEY); CREATE TABLE app_outbox (id text PRIMARY KEY, intent text NOT NULL)");
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
+      await setOwnedTimeouts(client);
       const owned = createDurableQueue(storage.inTransaction(client));
       await client.query("INSERT INTO app_sale VALUES ('sale-a')");
       await client.query("INSERT INTO app_outbox VALUES ('sale-a',$1)", [vectors.get("sale").inputBodyUtf8]);
@@ -265,6 +324,7 @@ test("packed PostgreSQL 18 durable enqueue", async t => {
       await assert.rejects(owned.enqueue(own.id, input("sale")), code("storage_unavailable"));
 
       await client.query("BEGIN");
+      await setOwnedTimeouts(client);
       await client.query("INSERT INTO app_sale VALUES ('sale-b')");
       const committed = await owned.enqueue(own.id, input("sale"));
       await assert.rejects(owned.enqueue(own.id, input("same-revision-changed")), code("intent_conflict"));
@@ -280,6 +340,66 @@ test("packed PostgreSQL 18 durable enqueue", async t => {
       const relayed = runChild(own, "sale-independent", captured);
       assert.deepEqual(runChild(own, "sale-independent", captured), relayed);
     } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  });
+
+  await t.test("caller transaction bounds reject unsafe settings and preserve business work on timeout", async () => {
+    const own = await enrolled("owned-timeouts");
+    const client = await pool.connect();
+    const blocker = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("INSERT INTO app_sale VALUES ('before-sdk-timeouts')");
+      const owned = createDurableQueue(storage.inTransaction(client));
+      for (const [lock, statement] of [["0", "15s"], ["5s", "0"], ["5001ms", "15s"], ["5s", "15001ms"]]) {
+        await setOwnedTimeouts(client, lock, statement);
+        const before = await ownedTimeouts(client);
+        await assert.rejects(owned.enqueue(own.id, input("sale")), code("unsupported_storage"));
+        assert.deepEqual(await ownedTimeouts(client), before);
+      }
+
+      await setOwnedTimeouts(client, "100ms", "2s");
+      await blocker.query("BEGIN");
+      await blocker.query("SELECT id FROM vat_durable.binding WHERE id = $1 FOR UPDATE", [own.id]);
+      const databaseErrors = [];
+      let slowInsert = false;
+      const observed = createDurableQueue(storage.inTransaction({
+        async query(sql, parameters) {
+          try {
+            if (slowInsert && sql.includes("INSERT INTO vat_durable.job")) await client.query("SELECT pg_sleep(2)");
+            return await client.query(sql, parameters);
+          } catch (error) {
+            databaseErrors.push(error.code);
+            throw error;
+          }
+        },
+      }));
+      await assert.rejects(observed.enqueue(own.id, input("sale")), code("storage_unavailable"));
+      assert.deepEqual(databaseErrors, ["55P03"]);
+      assert.deepEqual(await ownedTimeouts(client), { lock_timeout: 100, statement_timeout: 2000 });
+      await blocker.query("ROLLBACK");
+
+      await setOwnedTimeouts(client, "100ms", "250ms");
+      slowInsert = true;
+      await assert.rejects(observed.enqueue(own.id, input("sale")), code("storage_unavailable"));
+      assert.deepEqual(databaseErrors, ["55P03", "57014"]);
+      assert.deepEqual(await ownedTimeouts(client), { lock_timeout: 100, statement_timeout: 250 });
+      const { rows: [staged] } = await client.query(`SELECT
+        (SELECT count(*)::int FROM vat_durable.job WHERE binding_id = $1) AS jobs,
+        (SELECT count(*)::int FROM vat_durable.series WHERE binding_id = $1) AS series`, [own.id]);
+      assert.deepEqual(staged, { jobs: 0, series: 0 });
+
+      await setOwnedTimeouts(client, "1s", "2s");
+      const admitted = await owned.enqueue(own.id, input("sale"));
+      assert.deepEqual(await ownedTimeouts(client), { lock_timeout: 1000, statement_timeout: 2000 });
+      assert.equal((await client.query("COMMIT")).command, "COMMIT");
+      assert.deepEqual(await queue.getJob(own.id, admitted.jobId), admitted);
+      assert.equal((await pool.query("SELECT id FROM app_sale WHERE id = 'before-sdk-timeouts'")).rowCount, 1);
+    } finally {
+      await blocker.query("ROLLBACK");
+      blocker.release();
       await client.query("ROLLBACK");
       client.release();
     }
@@ -370,7 +490,7 @@ test("packed PostgreSQL 18 durable enqueue", async t => {
     assert.equal(nextRow.revision, "3");
   });
 
-  await t.test("retained receipts, compacted identity and dispatch high-water", async () => {
+  await t.test("retained receipts, dispatch high-water and fail-closed compacted records", async () => {
     const own = await enrolled("retained");
     const sale = await enqueue(own, "sale");
     const original = await jobRow(own.id, sale.jobId);
@@ -383,9 +503,8 @@ test("packed PostgreSQL 18 durable enqueue", async t => {
       await client.query("BEGIN");
       await client.query(`INSERT INTO vat_durable.receipt (binding_id,job_id,remote_id,http_status,result,accepted_at)
         VALUES ($1,$2,$3,201,'imported',clock_timestamp())`, [own.id, sale.jobId, receiptId]);
-      await client.query(`UPDATE vat_durable.job SET state = 'delivered',
-        envelope = envelope || '{"canonicalIntent":null,"bodyUtf8":null,"frozen":null}'::jsonb
-        WHERE (binding_id,id) = ($1,$2)`, [own.id, sale.jobId]);
+      await client.query("UPDATE vat_durable.job SET state = 'delivered' WHERE (binding_id,id) = ($1,$2)",
+        [own.id, sale.jobId]);
       await client.query("UPDATE vat_durable.series_order SET dispatch_high_water = $3 WHERE (binding_id,series_id) = ($1,$2)",
         [own.id, original.series_id, original.revision]);
       await client.query("COMMIT");
@@ -402,6 +521,31 @@ test("packed PostgreSQL 18 durable enqueue", async t => {
     assert.equal(refund.state, "queued");
     assert.equal((await jobRow(own.id, refund.jobId)).anchor_job_id, sale.jobId);
     assert.equal((await jobRow(own.id, refund.jobId)).family_id, original.series_id);
+    assert.deepEqual(await count(own), { jobs: 2, series: 2 });
+
+    // Independently verify retained columns even if the new correction agrees with the tampered sale.
+    const dependent = input("refund-next", sale.jobId);
+    Object.assign(dependent.event, {
+      external_event_id: "compacted-anchor", currency: "USD", supply_kind: "service", supply_date: "2026-06-17",
+    });
+    await pool.query(`UPDATE vat_durable.job SET currency = 'USD', supply_kind = 'service', supply_date = '2026-06-17',
+      revision = revision + 10 WHERE (binding_id,id) = ($1,$2)`, [own.id, sale.jobId]);
+    await assert.rejects(queue.getJob(own.id, sale.jobId), code("corrupt_record"));
+    await assert.rejects(queue.enqueue(own.id, dependent), code("corrupt_record"));
+
+    // Restore correct identity and facts, then simulate an unsupported compacted envelope.
+    await pool.query(`UPDATE vat_durable.job SET currency = $3, supply_kind = $4, supply_date = $5, revision = $6,
+      envelope = envelope || '{"canonicalIntent":null,"bodyUtf8":null,"frozen":null}'::jsonb
+      WHERE (binding_id,id) = ($1,$2)`, [own.id, sale.jobId, original.currency, original.supply_kind,
+      original.supply_date, original.revision]);
+    await assert.rejects(queue.getJob(own.id, sale.jobId), code("unsupported_record"));
+    await assert.rejects(enqueue(own, "sale-padded"), code("unsupported_record"));
+    await assert.rejects(enqueue(own, "refund-next", sale.jobId), code("unsupported_record"));
+
+    await pool.query(`UPDATE vat_durable.job SET currency = 'USD', supply_kind = 'service', supply_date = '2026-06-17',
+      revision = revision + 10 WHERE (binding_id,id) = ($1,$2)`, [own.id, sale.jobId]);
+    await assert.rejects(queue.enqueue(own.id, dependent), code("unsupported_record"));
+    await assert.rejects(queue.getJob(own.id, sale.jobId), code("unsupported_record"));
     assert.deepEqual(await count(own), { jobs: 2, series: 2 });
   });
 
@@ -420,6 +564,7 @@ test("packed PostgreSQL 18 durable enqueue", async t => {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
+      await setOwnedTimeouts(client);
       await client.query("SET LOCAL synchronous_commit = off");
       await assert.rejects(createDurableQueue(storage.inTransaction(client)).enqueue(own.id, input("sale")), code("unsupported_storage"));
     } finally {
