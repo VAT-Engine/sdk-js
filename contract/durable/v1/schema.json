@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "VAT Engine durable committed supply fixtures v1",
   "type": "object",
-  "required": ["formatVersion", "contractSha256", "operation", "bindings", "vectors", "referenceCases", "scenarios"],
+  "required": ["formatVersion", "contractSha256", "operation", "bindings", "executionDefaults", "vectors", "referenceCases", "scenarios"],
   "additionalProperties": false,
   "properties": {
     "formatVersion": { "const": 1 },
@@ -17,6 +17,7 @@
         "tenant-b": { "$ref": "#/$defs/binding" }
       }
     },
+    "executionDefaults": { "$ref": "#/$defs/executionDefaults" },
     "vectors": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/vector" } },
     "referenceCases": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/referenceCase" } },
     "scenarios": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/scenario" } }
@@ -26,6 +27,29 @@
     "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "uuid": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
     "count": { "type": "integer", "minimum": 0 },
+    "executionDefaults": {
+      "type": "object",
+      "required": ["jobAgeMs", "postPermits", "preflightStarts", "retryFloorMs", "backoffCapMs", "invocationMs",
+        "preflightMs", "permitReconcileMs", "leaseMs", "renewalMs", "leaseMarginMs", "concurrency",
+        "automaticAmbiguousReplay", "automaticIdentityPurge"],
+      "additionalProperties": false,
+      "properties": {
+        "jobAgeMs": { "type": "integer", "minimum": 1 },
+        "postPermits": { "type": "integer", "minimum": 1 },
+        "preflightStarts": { "type": "integer", "minimum": 1 },
+        "retryFloorMs": { "type": "integer", "minimum": 1 },
+        "backoffCapMs": { "type": "integer", "minimum": 1 },
+        "invocationMs": { "type": "integer", "minimum": 1 },
+        "preflightMs": { "type": "integer", "minimum": 1 },
+        "permitReconcileMs": { "type": "integer", "minimum": 1 },
+        "leaseMs": { "type": "integer", "minimum": 1 },
+        "renewalMs": { "type": "integer", "minimum": 1 },
+        "leaseMarginMs": { "type": "integer", "minimum": 1 },
+        "concurrency": { "type": "integer", "minimum": 1 },
+        "automaticAmbiguousReplay": { "const": false },
+        "automaticIdentityPurge": { "const": false }
+      }
+    },
     "binding": {
       "type": "object",
       "required": ["baseUrl", "contextId", "environment"],
@@ -176,6 +200,7 @@
         "binding": { "enum": ["merchant-a", "tenant-b"] },
         "job": { "$ref": "#/$defs/name" },
         "worker": { "enum": ["a", "b"] },
+        "attempt": { "$ref": "#/$defs/name" },
         "available": { "type": "boolean" },
         "firstCommits": { "type": "boolean" },
         "confirmedReconciliation": { "type": "boolean" },
@@ -191,7 +216,8 @@
             "remote_commit_then_drop_response", "remote_commit_hold_response", "http_429_retry_after_120",
             "http_409_locked", "wrong_account", "wrong_environment", "insufficient_scope", "wrong_destination",
             "same_context_rotation", "server_assertion_mismatch", "unknown_envelope_version", "tampered_body",
-            "before_schema_commit"]
+            "before_schema_commit", "permit_committed_ack_lost", "permit_rolled_back_ack_lost",
+            "permit_reconcile_lock_timeout"]
         }
       }
     },
@@ -206,6 +232,8 @@
             "migration_rolled_back", "needs_attention", "offline", "online", "ordering_conflict", "outcome_unknown",
             "paused", "quarantined", "queued", "response_held", "restored", "retained_dependency", "retry_scheduled",
             "rolled_back", "same_job", "stale_fence", "storage_unavailable", "unavailable", "unsupported_record",
+            "series_conflict", "permit_commit_unknown", "permit_confirmed", "permit_rolled_back", "permit_consumed",
+            "permit_expired", "compacted", "retained_identity",
             "waiting_dependency", "waiting_predecessor"]
         },
         "jobs": { "$ref": "#/$defs/count" },
@@ -218,6 +246,12 @@
         "localWrites": { "$ref": "#/$defs/count" },
         "attempts": { "$ref": "#/$defs/count" },
         "epoch": { "$ref": "#/$defs/count" },
+        "permits": { "$ref": "#/$defs/count" },
+        "loserGuardTouches": { "$ref": "#/$defs/count" },
+        "payloadBytes": { "$ref": "#/$defs/count" },
+        "identities": { "$ref": "#/$defs/count" },
+        "receipts": { "$ref": "#/$defs/count" },
+        "familyFrom": { "$ref": "#/$defs/name" },
         "businessRows": { "$ref": "#/$defs/count" },
         "outboxPending": { "$ref": "#/$defs/count" },
         "frozenAs": { "$ref": "#/$defs/name" },
@@ -236,7 +270,7 @@
           "enum": ["advance_clock", "application_transaction", "begin_dispatch", "capacity", "claim",
             "complete_held", "enqueue", "enqueue_race", "freeze", "merchant_outbox", "network", "operator_resume",
             "profile_change", "record_fault", "relay", "restart", "restore", "retention_scan", "storage",
-            "upgrade", "worker_turn"]
+            "upgrade", "worker_turn", "compact_payload", "reconcile_permit", "retry_permit", "send_permit"]
         },
         "args": { "$ref": "#/$defs/args" },
         "expect": { "$ref": "#/$defs/expect" }
