@@ -382,3 +382,11 @@ Local PostgreSQL 18.7 enqueue passed 15/15 on Node 26.13.1. The first worker run
 HTTPS preflights in a four-start exhaustion assertion. This result is retained for review with the
 unchanged worker and its existing timing diagnostics follow-up. The full hosted CI matrix verifies
 the synchronization independently.
+
+The PR #30 compatibility guard fixes the durable v1 identity and accepts only the two reviewed
+OpenAPI digests above. Both artifacts reproduced the same validator from standalone public files.
+A third OpenAPI with a changed server origin passed offline contract assembly and verification with
+its refreshed manifest but failed durable generation before writing output. The permanent regression
+also rejects rewriting the v1 identity. Local verification passed deterministic generation,
+13 contract tooling tests, 165 SDK tests, lint, type checking, and the packed consumer checks.
+The guard awaits exact-head CI and independent review.

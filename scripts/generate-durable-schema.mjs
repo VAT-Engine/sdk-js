@@ -5,12 +5,19 @@ import process from "node:process";
 import { URL } from "node:url";
 import { parse } from "yaml";
 
+// Reusing the persisted v1 identity for any other OpenAPI requires compatibility review.
+const qualifiedV1Sha256 = "55486627750498566b07bfb09941ffaea5772fe06657879ce6793c86f8d0502e";
+const approvedV1DocumentationSha256 = "d77c47d69b3bc81b1e169265e12b0d3304e8cef40865b2f0f90432242326e127";
 const contract = readFileSync(new URL("../contract/openapi.yaml", import.meta.url));
 const { contractSha256, openapiDocumentationSha256 } = JSON.parse(
   readFileSync(new URL("../contract/durable/v1/cases.json", import.meta.url), "utf8"),
 );
-assert.equal(createHash("sha256").update(contract).digest("hex"), openapiDocumentationSha256 ?? contractSha256,
+const openapiSha256 = createHash("sha256").update(contract).digest("hex");
+assert.equal(contractSha256, qualifiedV1Sha256, "The qualified durable v1 contract identity is fixed");
+assert.equal(openapiSha256, openapiDocumentationSha256 ?? contractSha256,
   "Durable schema generation requires the reviewed OpenAPI for the v1 contract");
+assert(openapiSha256 === qualifiedV1Sha256 || openapiSha256 === approvedV1DocumentationSha256,
+  "OpenAPI is not approved for the durable v1 identity. Review compatibility before updating this pin.");
 const document = parse(contract.toString("utf8"));
 const content = document.paths["/v1/supplies"].post.requestBody.content["application/json"];
 
