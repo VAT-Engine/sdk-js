@@ -1,10 +1,27 @@
 # VAT Engine Durable
 
 `@vat-engine/durable` is an opt-in server-side enqueue API for CORE committed supplies. It uses a
-storage adapter supplied by the application. `@vat-engine/durable-postgres` is the PostgreSQL 18
-reference adapter. Gate B accepted the exact unpublished alpha.2 archives for CORE committed
-supplies and corrections. [Installation and archive identities](https://github.com/VAT-Engine/sdk-js/blob/main/MD/GUIDE.md)
+storage adapter supplied by the application. This version is `0.1.0-alpha.3`. Its matching
+PostgreSQL 18 reference adapter is `@vat-engine/durable-postgres@0.1.0-alpha.3`.
 Keep using the independent Direct SDK for immediate requests.
+
+## Installation
+
+Once both exact versions are available in the npm registry and their release integrity is verified,
+install them in the consuming application to use the reference adapter.
+
+```sh
+npm install @vat-engine/durable@0.1.0-alpha.3 @vat-engine/durable-postgres@0.1.0-alpha.3
+```
+
+For local installation, verify both tarballs against the approved release checksum manifest first.
+
+```sh
+npm install --ignore-scripts ./vat-engine-durable-0.1.0-alpha.3.tgz ./vat-engine-durable-postgres-0.1.0-alpha.3.tgz
+```
+
+Gate B acceptance for the historical
+`0.1.0-alpha.2` archives is recorded separately. [Gate B evidence](https://github.com/VAT-Engine/sdk-js/blob/main/MD/GATE_B_QUALIFICATION.md)
 
 Enroll a binding using a destination and context identity verified by a trusted operator. Give the
 binding a non-secret application alias such as `ref:secrets/vat-merchant-a`. The application owns

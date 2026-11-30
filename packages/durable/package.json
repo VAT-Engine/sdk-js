@@ -1,9 +1,14 @@
 {
   "name": "@vat-engine/durable",
-  "version": "0.1.0-alpha.2",
-  "private": true,
+  "version": "0.1.0-alpha.3",
+  "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" },
   "description": "Opt-in persistent enqueue for VAT Engine committed supplies",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/VAT-Engine/sdk-js.git",
+    "directory": "packages/durable"
+  },
   "type": "module",
   "engines": { "node": "^22.13.0 || ^24.0.0 || ^26.0.0" },
   "exports": {
@@ -16,7 +21,7 @@
       "default": "./dist/packages/durable/src/storage.js"
     }
   },
-  "files": ["dist", "LICENSE"],
+  "files": ["dist", "LICENSE", "CHANGELOG.md"],
   "dependencies": {
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1"

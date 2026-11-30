@@ -1,8 +1,11 @@
 # Changelog
 
-## Unreleased documentation
+## 0.1.0
 
-- Document the qualified Direct and durable scope, archive installation, all 55 CORE methods, and operational workflows. Documentation inside a new package archive changes its digest. The accepted archives retain their original digests.
+- Provide 55 typed CORE operations, exact financial values,
+  opt-in strict context protection, and no runtime dependencies.
+- Synchronize the public CORE descriptions for normalized 160-byte UTF-8 supply references.
+- Include documentation for installation, authentication, downloads, and operational workflows.
 
 ## 0.1.0-rc.3
 

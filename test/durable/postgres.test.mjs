@@ -132,7 +132,9 @@ test("packed PostgreSQL 18 durable enqueue", async t => {
     ]) {
       const [pack] = JSON.parse(readFileSync(metadata, "utf8"));
       const paths = new Set(pack.files.map(file => file.path));
-      for (const name of ["LICENSE", "README.md", "package.json", ...names]) assert.ok(paths.delete(name), name);
+      for (const name of ["LICENSE", "README.md", "CHANGELOG.md", "package.json", ...names]) {
+        assert.ok(paths.delete(name), name);
+      }
       for (const path of paths) assert.match(path, runtime);
       t.diagnostic(pack.name + " sha256=" + createHash("sha256").update(readFileSync(pack.filename)).digest("hex"));
     }
@@ -156,8 +158,10 @@ test("packed PostgreSQL 18 durable enqueue", async t => {
     }
   });
 
-  const binding = await enrolled("merchant-a");
+  // Node 24.0.0 queues subtests without returning a completion promise.
+  let binding;
   await t.test("trusted enrollment is explicit, idempotent and isolated by origin and context", async () => {
+    binding = await enrolled("merchant-a");
     assert.deepEqual(binding, await enrolled("merchant-a"));
     await assert.rejects(queue.enrollBinding({ ...binding, credentialRef: "ref:another-key" }), code("binding_conflict"));
     for (const changes of [

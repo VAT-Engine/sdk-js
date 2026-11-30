@@ -390,3 +390,14 @@ its refreshed manifest but failed durable generation before writing output. The 
 also rejects rewriting the v1 identity. Local verification passed deterministic generation,
 13 contract tooling tests, 165 SDK tests, lint, type checking, and the packed consumer checks.
 The guard awaits exact-head CI and independent review.
+
+### npm release preparation
+
+The first proposed public packages are Direct `0.1.0` and the durable pair `0.1.0-alpha.3`.
+The [release runbook](NPM_RELEASE.md) documents reproducible archives, the candidate test matrix,
+the disabled publisher, and owner actions for npm namespace access. Gate A and Gate B retain
+their historical exact-archive acceptance. The candidate source, hashes, and consumer results
+are recorded in the release-preparation PR and require independent artifact review.
+The documentation review requires release-neutral instructions inside each archive and verified
+provenance tied to the exact package, tarball, release commit, protected ref and publishing workflow.
+Archive qualification will use the replacement hashes after these corrections.
