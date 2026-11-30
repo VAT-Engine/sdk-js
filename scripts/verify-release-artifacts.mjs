@@ -21,7 +21,8 @@ for (const [key, entry] of Object.entries(packages)) {
   const tar = (...args) => execFileSync("tar", [...args, archive], { encoding: "utf8" }).trimEnd().split("\n");
   assert.deepEqual(tar("-tzf").sort(), entry.files, entry.name);
   assert(tar("-tvzf").every(line => line.startsWith("-")), "Archives may contain only regular files");
-  const manifest = JSON.parse(execFileSync("tar", ["-xOzf", archive, "package/package.json"]));
+  const readPackage = name => execFileSync("tar", ["-xOzf", archive, `package/${name}`], { encoding: "utf8" });
+  const manifest = JSON.parse(readPackage("package.json"));
   assert.equal(manifest.name, entry.name);
   assert.equal(manifest.version, entry.version);
   assert.equal(manifest.private, undefined);
@@ -33,6 +34,16 @@ for (const [key, entry] of Object.entries(packages)) {
   if (key === "durable-postgres") {
     assert.deepEqual(manifest.peerDependencies, { "@vat-engine/durable": packages.durable.version });
   }
+  const install = key === "sdk" ? [entry] : [packages.durable, packages["durable-postgres"]];
+  const readme = readPackage("README.md");
+  assert.match(readme, /Once [\s\S]*? available in the npm registry [\s\S]*?verified,/u, entry.name);
+  assert.deepEqual(readme.match(/^npm install .*$/gmu), [
+    "npm install " + install.map(({ name, version }) => `${name}@${version}`).join(" "),
+    "npm install --ignore-scripts " + install.map(({ filename }) => `./${filename}`).join(" "),
+  ], entry.name);
+  const [releaseNotes] = readPackage("CHANGELOG.md").split("\n## ").slice(1);
+  assert.equal(releaseNotes.split("\n")[0], entry.version, entry.name);
+  assert.doesNotMatch(releaseNotes, /\bunpublished\b|\bpublication\b[^.]*\bpending\b/iu, entry.name);
   const bytes = readFileSync(archive);
   sha256.push(createHash("sha256").update(bytes).digest("hex") + "  " + entry.filename);
   sha512.push(createHash("sha512").update(bytes).digest("hex") + "  " + entry.filename);

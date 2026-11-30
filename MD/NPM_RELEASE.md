@@ -85,7 +85,13 @@ to **Publish one reviewed npm archive**. Approve the environment job against tha
 
 Direct can be released independently. Release durable before its exact matching PostgreSQL
 adapter. The adapter release checks the public peer's integrity. The publish job verifies registry
-integrity, the selected dist-tag, and npm registry signatures and provenance after download.
+integrity and the selected dist-tag after download. It uses `npm audit signatures --json
+--include-attestations` to verify the registry signatures and obtain the verified bundles. The
+release policy requires one SLSA v1 provenance statement for the exact npm package, version,
+and approved tarball SHA-512. It checks the expected repository, protected main ref, release
+commit and publishing workflow in the statement. Sigstore from the pinned npm CLI also verifies
+the same bundle against the Fulcio OIDC issuer, workflow identity and authenticated certificate
+claims for the repository, ref, commit, hosted runner and manual trigger.
 For a failed or interrupted run, look up the exact registry version first. When bytes already
 match, the workflow can verify the result without sending another publish. If bytes, tags, or
 provenance disagree, stop for owner reconciliation. A successful package stays published if
@@ -93,19 +99,21 @@ another candidate fails. Close the release window after verification.
 
 [GitHub environment protection](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) ·
 [npm provenance](https://docs.npmjs.com/generating-provenance-statements/) ·
-[npm audit signatures](https://docs.npmjs.com/cli/v11/commands/npm-audit/)
+[npm audit signatures](https://docs.npmjs.com/cli/v11/commands/npm-audit/) ·
+[Fulcio certificate extensions](https://github.com/sigstore/fulcio/blob/main/docs/oid-info.md)
 
 ## Installation copy for after verified publication
 
-Activate the Direct snippet in the repository README and guide, GitHub Wiki Home/Installation,
-and website SDK Overview and installation docs after Direct is verified in the registry.
+The packaged READMEs include conditional installation instructions for their exact versions.
+Activate the Direct snippet in the repository guide, GitHub Wiki Home/Installation, and website
+SDK Overview and installation docs after Direct is verified in the registry.
 
 ```sh
 npm install @vat-engine/sdk@0.1.0
 ```
 
-Activate the durable snippet in those same channels and the durable package READMEs only after
-both alpha versions are verified. Keep the PostgreSQL 18 prerequisites, application-owned storage
+Activate the durable snippet in those same channels after both alpha versions are verified.
+Keep the PostgreSQL 18 prerequisites, application-owned storage
 and strict-context limitations visible.
 
 ```sh

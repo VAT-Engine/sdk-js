@@ -1,27 +1,32 @@
 # VAT Engine SDK for JavaScript and TypeScript
 
-Use the Direct SDK for server-side public CORE API calls. Gate A accepted the exact
-`@vat-engine/sdk@0.1.0-rc.3` archive. Gate B separately accepted opt-in durable delivery for CORE
-committed supplies and corrections using the exact `0.1.0-alpha.2` durable and PostgreSQL adapter
-archives. The packages remain unpublished.
+`@vat-engine/sdk@0.1.0` is the server-side Direct SDK for the public CORE API. For opt-in
+durable delivery of CORE committed supplies and corrections, see `@vat-engine/durable@0.1.0-alpha.3`
+and `@vat-engine/durable-postgres@0.1.0-alpha.3`.
 
-The [release preparation](https://github.com/VAT-Engine/sdk-js/blob/main/MD/NPM_RELEASE.md) covers Direct `0.1.0` and the matching durable
-`0.1.0-alpha.3` candidates. The qualified archives above remain the installation baseline.
-
-[Installation and configuration](https://github.com/VAT-Engine/sdk-js/blob/main/MD/GUIDE.md) · [CORE method reference](https://github.com/VAT-Engine/sdk-js/blob/main/MD/API_REFERENCE.md) ·
+[Configuration and examples](https://github.com/VAT-Engine/sdk-js/blob/main/MD/GUIDE.md) · [CORE method reference](https://github.com/VAT-Engine/sdk-js/blob/main/MD/API_REFERENCE.md) ·
 [Business workflows](https://github.com/VAT-Engine/sdk-js/blob/main/MD/WORKFLOWS.md) · [Troubleshooting](https://github.com/VAT-Engine/sdk-js/blob/main/MD/TROUBLESHOOTING.md) ·
 [Durable Delivery](https://github.com/VAT-Engine/sdk-js/blob/main/packages/durable/README.md) · [Changelog](CHANGELOG.md)
 
-## Install the qualified archive
+## Installation
 
-From a separate application, install a copy of the qualified archive.
+Once `@vat-engine/sdk@0.1.0` is available in the npm registry and its release integrity is
+verified, install the exact version in your server-side application.
 
 ```sh
-npm install --ignore-scripts /path/to/vat-engine-sdk-0.1.0-rc.3.tgz
+npm install @vat-engine/sdk@0.1.0
 ```
 
-See [Gate A evidence](https://github.com/VAT-Engine/sdk-js/blob/main/MD/GATE_A_EVIDENCE.md) for its SHA-256. Repacking this checkout after
-documentation edits can change the archive's bytes. Qualify each new archive separately.
+For local tarball installation, verify `vat-engine-sdk-0.1.0.tgz` against the approved release
+checksum manifest first.
+
+```sh
+npm install --ignore-scripts ./vat-engine-sdk-0.1.0.tgz
+```
+
+Gate A's `0.1.0-rc.3` archive and Gate B's `0.1.0-alpha.2` archives retain their separate qualified
+identities. [Gate A evidence](https://github.com/VAT-Engine/sdk-js/blob/main/MD/GATE_A_EVIDENCE.md) ·
+[Gate B evidence](https://github.com/VAT-Engine/sdk-js/blob/main/MD/GATE_B_QUALIFICATION.md)
 
 ## Support matrix
 

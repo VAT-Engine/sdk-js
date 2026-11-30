@@ -1,13 +1,11 @@
 # Changelog
 
-## 0.1.0 — candidate
+## 0.1.0
 
-- Prepare the first stable Direct package with 55 typed CORE operations, exact financial values,
+- Provide 55 typed CORE operations, exact financial values,
   opt-in strict context protection, and no runtime dependencies.
 - Synchronize the public CORE descriptions for normalized 160-byte UTF-8 supply references.
 - Include documentation for installation, authentication, downloads, and operational workflows.
-
-Registry publication and review of the exact candidate archive are pending.
 
 ## 0.1.0-rc.3
 

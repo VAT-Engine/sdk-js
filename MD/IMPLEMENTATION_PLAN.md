@@ -398,3 +398,6 @@ The [release runbook](NPM_RELEASE.md) documents reproducible archives, the candi
 the disabled publisher, and owner actions for npm namespace access. Gate A and Gate B retain
 their historical exact-archive acceptance. The candidate source, hashes, and consumer results
 are recorded in the release-preparation PR and require independent artifact review.
+The documentation review requires release-neutral instructions inside each archive and verified
+provenance tied to the exact package, tarball, release commit, protected ref and publishing workflow.
+Archive qualification will use the replacement hashes after these corrections.

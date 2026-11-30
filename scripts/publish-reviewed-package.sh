@@ -25,6 +25,7 @@ filename=$(jq -r '.filename' <<< "$entry")
 archive="$archives/$filename"
 registry=https://registry.npmjs.org
 escaped=$(jq -nr --arg name "$name" '$name | @uri')
+npm_root=$(npm root --global)
 
 check_bytes() {
   printf '%s  %s\n' "$APPROVED_SHA256" "$archive" | sha256sum -c
@@ -55,9 +56,8 @@ case "$status" in
   *) printf 'Registry returned HTTP %s. Reconcile the version before retrying.\n' "$status" >&2; exit 1 ;;
 esac
 curl -fsS --retry 3 --retry-all-errors --retry-max-time 60 --max-time 25 "$registry/$escaped/$version" |
-  jq -e --arg expected "$expected" '
-    .dist.integrity == $expected and (.dist.attestations.url | startswith("https://registry.npmjs.org/"))
-  ' >/dev/null
+  jq -e --arg expected "$expected" --arg name "$name" --arg version "$version" \
+    '.name == $name and .version == $version and .dist.integrity == $expected' >/dev/null
 curl -fsS --retry 3 --max-time 25 "$registry/$escaped" |
   jq -e --arg tag "$tag" --arg version "$version" '."dist-tags"[$tag] == $version' >/dev/null
 (
@@ -66,6 +66,8 @@ curl -fsS --retry 3 --max-time 25 "$registry/$escaped" |
   npm install --ignore-scripts --no-audit --no-fund --registry "$registry" "$name@$version"
   jq -e --arg key "node_modules/$name" --arg expected "$expected" \
     '.packages[$key].integrity == $expected' package-lock.json >/dev/null
-  npm audit signatures --registry "$registry"
+  npm audit signatures --json --include-attestations --registry "$registry" > "$scratch/signatures.json"
 )
+node scripts/verify-release-provenance.mjs "$scratch/signatures.json" "$npm_root" \
+  "$name" "$version" "$APPROVED_SHA512" "$GITHUB_SHA"
 printf '%s@%s verified with dist-tag %s and integrity %s\n' "$name" "$version" "$tag" "$expected"
