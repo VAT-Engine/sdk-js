@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { log } from "node:console";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, URL } from "node:url";
 
@@ -22,7 +22,7 @@ const expected = [
 const tsc = join(root, "node_modules/typescript/bin/tsc");
 const npm = process.env.npm_execpath;
 assert(npm, "Run this check using npm run check:pack");
-assert.equal(manifest.private, true);
+if (manifest.private !== true) assert.equal(manifest.publishConfig?.access, "public");
 assert.equal(Object.keys(manifest.dependencies ?? {}).length, 0);
 assert.deepEqual(Object.keys(manifest.exports), ["."]);
 
@@ -67,7 +67,8 @@ try {
   }
 
   checkPack(runNpm(["pack", "--ignore-scripts", "--dry-run", "--json"], staging));
-  const tarball = join(staging, checkPack(runNpm(["pack", "--ignore-scripts", "--json"], staging)));
+  const tarball = process.argv[2] ? resolve(process.argv[2]) :
+    join(staging, checkPack(runNpm(["pack", "--ignore-scripts", "--json"], staging)));
   const tarFiles = capture("tar", ["-tzf", tarball], staging).trim().split(/\r?\n/);
   assert.deepEqual(tarFiles.sort(), expected.map((path) => `package/${path}`).sort());
 

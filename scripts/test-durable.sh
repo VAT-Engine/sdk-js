@@ -12,12 +12,25 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-npm --prefix packages/durable ci --ignore-scripts --no-audit --no-fund
-node scripts/generate-durable-schema.mjs --check
-node_modules/.bin/tsc -p packages/durable
-node_modules/.bin/tsc -p packages/durable-postgres
-npm pack ./packages/durable --ignore-scripts --pack-destination "$scratch" --json > "$scratch/durable-pack.json"
-npm pack ./packages/durable-postgres --ignore-scripts --pack-destination "$scratch" --json > "$scratch/postgres-pack.json"
+if [[ $# -eq 0 ]]; then
+  npm --prefix packages/durable ci --ignore-scripts --no-audit --no-fund
+  node scripts/generate-durable-schema.mjs --check
+  node_modules/.bin/tsc -p packages/durable
+  node_modules/.bin/tsc -p packages/durable-postgres
+  npm pack ./packages/durable --ignore-scripts --pack-destination "$scratch" --json > "$scratch/durable-pack.json"
+  npm pack ./packages/durable-postgres --ignore-scripts --pack-destination "$scratch" --json > "$scratch/postgres-pack.json"
+elif [[ $# -eq 2 && "$1" == --candidate ]]; then
+  for kind in durable durable-postgres; do
+    file="vat-engine-${kind}-0.1.0-alpha.3.tgz"
+    cp -- "$2/$file" "$scratch/"
+    label=$kind
+    if [[ "$kind" == durable-postgres ]]; then label=postgres; fi
+    printf '[{"filename":"%s","version":"0.1.0-alpha.3"}]\n' "$file" > "$scratch/$label-pack.json"
+  done
+else
+  echo "Usage: $0 [--candidate archive-directory]" >&2
+  exit 2
+fi
 
 cp test/durable/{package.json,package-lock.json,postgres.test.mjs,process-enqueue.mjs,worker.test.mjs,operations.test.mjs,process-worker.mjs,process-upgrade.mjs,fixture-wire.mjs,consumer.mts} "$scratch/"
 cp contract/durable/v1/cases.json "$scratch/"

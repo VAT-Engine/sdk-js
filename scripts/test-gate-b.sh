@@ -14,8 +14,16 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 archives="$scratch/archives"
+version=0.1.0-alpha.2
+tsc="$scratch/source/node_modules/.bin/tsc"
+mkdir "$scratch/consumer"
+if [[ $# -eq 2 && "$1" == --candidate ]]; then
+  archives=$(realpath -e -- "$2")
+  version=0.1.0-alpha.3
+  tsc="$PWD/node_modules/.bin/tsc"
+else
 if [[ $# -gt 1 ]]; then
-  echo "Usage: $0 [empty archive directory outside the checkout]" >&2
+  echo "Usage: $0 [empty archive directory outside the checkout | --candidate archive-directory]" >&2
   exit 2
 fi
 if [[ $# -eq 1 ]]; then
@@ -54,12 +62,13 @@ b6db7cc33d2ca05a40ec0715ca3a3c906bc5ada2b009e18619449c163a05941b  vat-engine-dur
 6bdf0f9890ac580467d1799606ff38af1fe67a7a25ee58b453596bd6039c1b87  vat-engine-durable-postgres-0.1.0-alpha.2.tgz
 CHECKSUMS
 )
+fi
 cp test/durable/{package.json,package-lock.json,consumer.mts} test/gate-b/{consumer.mjs,pilot.test.mjs} "$scratch/consumer/"
 cp contract/durable/v1/cases.json "$scratch/consumer/"
 cd "$scratch/consumer"
 npm ci --ignore-scripts --no-audit --no-fund
-npm install --ignore-scripts --no-audit --no-fund --no-save "$archives"/vat-engine-durable{,-postgres}-0.1.0-alpha.2.tgz
-"$scratch/source/node_modules/.bin/tsc" --strict --exactOptionalPropertyTypes --module NodeNext --target ES2022 --noEmit consumer.mts
+npm install --ignore-scripts --no-audit --no-fund --no-save "$archives"/vat-engine-durable{,-postgres}-"$version".tgz
+"$tsc" --strict --exactOptionalPropertyTypes --module NodeNext --target ES2022 --noEmit consumer.mts
 container=$(docker run --detach --publish 127.0.0.1::5432 --env POSTGRES_PASSWORD=integration-only \
   --env POSTGRES_DB=app_medium postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71)
 for ((try=0; try<50; try++)); do

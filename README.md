@@ -5,6 +5,9 @@ Use the Direct SDK for server-side public CORE API calls. Gate A accepted the ex
 committed supplies and corrections using the exact `0.1.0-alpha.2` durable and PostgreSQL adapter
 archives. The packages remain unpublished.
 
+The [release preparation](MD/NPM_RELEASE.md) covers Direct `0.1.0` and the matching durable
+`0.1.0-alpha.3` candidates. The qualified archives above remain the installation baseline.
+
 [Installation and configuration](https://github.com/VAT-Engine/sdk-js/blob/main/MD/GUIDE.md) · [CORE method reference](https://github.com/VAT-Engine/sdk-js/blob/main/MD/API_REFERENCE.md) ·
 [Business workflows](https://github.com/VAT-Engine/sdk-js/blob/main/MD/WORKFLOWS.md) · [Troubleshooting](https://github.com/VAT-Engine/sdk-js/blob/main/MD/TROUBLESHOOTING.md) ·
 [Durable Delivery](https://github.com/VAT-Engine/sdk-js/blob/main/packages/durable/README.md) · [Changelog](CHANGELOG.md)

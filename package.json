@@ -1,7 +1,7 @@
 {
   "name": "@vat-engine/sdk",
-  "version": "0.1.0-rc.3",
-  "private": true,
+  "version": "0.1.0",
+  "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" },
   "description": "Server-side TypeScript and JavaScript SDK for VAT Engine",
   "license": "MIT",
   "repository": {
