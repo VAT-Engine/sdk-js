@@ -158,8 +158,10 @@ test("packed PostgreSQL 18 durable enqueue", async t => {
     }
   });
 
-  const binding = await enrolled("merchant-a");
+  // Node 24.0.0 queues subtests without returning a completion promise.
+  let binding;
   await t.test("trusted enrollment is explicit, idempotent and isolated by origin and context", async () => {
+    binding = await enrolled("merchant-a");
     assert.deepEqual(binding, await enrolled("merchant-a"));
     await assert.rejects(queue.enrollBinding({ ...binding, credentialRef: "ref:another-key" }), code("binding_conflict"));
     for (const changes of [
