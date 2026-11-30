@@ -136,7 +136,7 @@ async function attempts(binding, job) {
   [binding.id, job.jobId])).rows;
 }
 
-function timedWorker(t, remote, binding, job, label, options = {}, dependent) {
+function timedWorker(t, remote, binding, job, label, options = {}, dependent, adapter = storage) {
   const started = performance.now();
   const elapsed = at => Math.round(at - started);
   const phases = [];
@@ -144,7 +144,7 @@ function timedWorker(t, remote, binding, job, label, options = {}, dependent) {
   const record = method => async (...args) => {
     mark(method + ":start");
     try {
-      const result = await storage[method](...args);
+      const result = await adapter[method](...args);
       mark(method + ":ack");
       return result;
     } catch (error) {
@@ -152,14 +152,15 @@ function timedWorker(t, remote, binding, job, label, options = {}, dependent) {
       throw error;
     }
   };
-  const adapter = { ...storage, startPreflight: record("startPreflight"), beginDispatch: record("beginDispatch") };
+  const traced = { ...adapter, startPreflight: record("startPreflight"), beginDispatch: record("beginDispatch"),
+    reconcileDispatch: record("reconcileDispatch") };
   const instance = worker(t, binding, {
     ...options,
     onDiagnostic(event) {
       mark("diagnostic", event.reason);
       options.onDiagnostic?.(event);
     },
-  }, adapter);
+  }, traced);
 
   return {
     instance,
@@ -642,11 +643,14 @@ test("real PostgreSQL and native HTTPS durable worker", async t => {
           return storage.reconcileDispatch(...args);
         },
       };
-      worker(t, binding, {}, adapter).start();
-      await workState(binding, job, "outcome_unknown");
-      assert.equal(remote.posts.length, 0);
-      assert.equal((await observation(binding, job)).permits, 1);
-      assert.deepEqual((await attempts(binding, job)).map(row => row.outcome), ["unknown"]);
+      const timing = timedWorker(t, remote, binding, job, `permit-${fault}`, {}, undefined, adapter);
+      await timing.check(async () => {
+        timing.instance.start();
+        await workState(binding, job, "outcome_unknown");
+        assert.equal(remote.posts.length, 0);
+        assert.equal((await observation(binding, job)).permits, 1);
+        assert.deepEqual((await attempts(binding, job)).map(row => row.outcome), ["unknown"]);
+      });
     }
   });
 
