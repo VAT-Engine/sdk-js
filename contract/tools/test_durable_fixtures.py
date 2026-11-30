@@ -88,7 +88,8 @@ class DurableFixtureChecks(unittest.TestCase):
         Draft202012Validator.check_schema(self.schema)
         Draft202012Validator(self.schema).validate(self.corpus)
         manifest = parse_json((CONTRACT / "manifest.json").read_bytes())
-        self.assertEqual(self.corpus["contractSha256"], manifest["artifact"]["sha256"])
+        self.assertEqual(self.corpus.get("openapiDocumentationSha256", self.corpus["contractSha256"]),
+                         manifest["artifact"]["sha256"])
         self.assertEqual(self.corpus["operation"], "POST /v1/supplies")
         scopes = parse_json((CONTRACT / "policy.json").read_bytes())["operations"][self.corpus["operation"]]
         self.assertEqual(scopes["scopes"], ["full"])

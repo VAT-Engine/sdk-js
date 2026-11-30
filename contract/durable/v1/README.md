@@ -2,6 +2,12 @@
 
 [Cases](cases.json) and their [schema](schema.json) are synthetic language-neutral JS-08 fixtures against the [public CORE pin](../../manifest.json). They describe proposed behavior for a future JS, PHP or Python runner. The fixtures establish expected observations and do not grant API access. Use a controlled store and HTTP peer. Both fixture destinations use the reserved `.invalid` domain and include a base path to catch accidental re-rooting.
 
+`contractSha256` identifies the qualified v1 durable contract used in stored envelopes, request digests,
+and continuation policies. `openapiDocumentationSha256` identifies the separately reviewed public OpenAPI
+with the three supply-reference descriptions updated. The generated validator is identical for both.
+The generator binds the original envelope identifier to those two exact OpenAPI digests. Every
+subsequent OpenAPI pin requires a separate compatibility review before it can use the v1 identity.
+
 The bundle has 16 intent vectors, four frozen wire/receipt pairs, 18 reference vectors applied in 46 field cases, and 33 ordered fault scenarios with 164 steps. The [storage ADR](../../../MD/decisions/0003-durable-delivery-storage.md) and [supply ADR](../../../MD/decisions/0004-durable-supply-intent-and-dispatch.md) define the semantics. Keep this proposal versioned separately from the authoritative direct-contract bundle. A pin or grammar change requires reviewed migration of this corpus. Keep earlier fixtures usable for compatibility testing.
 
 ## Exact values and reference tests

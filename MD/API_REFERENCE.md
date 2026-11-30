@@ -1985,9 +1985,9 @@ facts or sending a previously unused lower version returns 409.
 | `body.source_profile_id` | Required | `string` | Decimal ID of an active Source Profile owned by this account. |
 | `body.original_supply_event_id` | Optional | `string / uuid` | Required for corrections. Omit for sales. |
 | `body.event` | Required | `CommittedSupplyEventInput` | See linked schema. |
-| `body.event.external_order_id` | Required | `string` | See linked schema. |
-| `body.event.external_line_id` | Required | `string` | See linked schema. |
-| `body.event.external_event_id` | Optional | `string` | Required for a refund or correction. Omit for a sale. |
+| `body.event.external_order_id` | Required | `string` | Stable order reference. Trim leading and trailing Unicode whitespace using Go strings.TrimSpace rules. The normalized value must be nonempty and at most 160 UTF-8 bytes. |
+| `body.event.external_line_id` | Required | `string` | Stable line reference. Trim leading and trailing Unicode whitespace using Go strings.TrimSpace rules. The normalized value must be nonempty and at most 160 UTF-8 bytes. |
+| `body.event.external_event_id` | Optional | `string` | Stable correction reference. Trim leading and trailing Unicode whitespace using Go strings.TrimSpace rules. A refund or correction requires a nonempty normalized value of at most 160 UTF-8 bytes. Omit for a sale. |
 | `body.event.event_type` | Required | `"sale" / "refund" / "cancellation" / "credit_note" / "adjustment"` | See linked schema. |
 | `body.event.event_version` | Required | `bigint or safe integer number` | See linked schema. |
 | `body.event.supply_date` | Required | `string / date` | See linked schema. |

@@ -5159,7 +5159,7 @@
       "scopes": [
         "full"
       ],
-      "wireSha256": "4fdac34d50bc9255924a2a14b90d8e32873a641cc10d182069c0f31650338b01"
+      "wireSha256": "b1539845932c525a90f22c720771720e1afce5f84d60e0170fdf01cca164d9f9"
     },
     "POST /v1/tax-registrations": {
       "authentication": "api_key",

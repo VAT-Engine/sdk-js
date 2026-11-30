@@ -9614,15 +9614,21 @@ components:
           type: string
           minLength: 1
           maxLength: 160
+          description: Stable order reference. Trim leading and trailing Unicode whitespace using Go strings.TrimSpace
+            rules. The normalized value must be nonempty and at most 160 UTF-8 bytes.
         external_line_id:
           type: string
           minLength: 1
           maxLength: 160
+          description: Stable line reference. Trim leading and trailing Unicode whitespace using Go strings.TrimSpace
+            rules. The normalized value must be nonempty and at most 160 UTF-8 bytes.
         external_event_id:
           type: string
           minLength: 1
           maxLength: 160
-          description: Required for a refund or correction. Omit for a sale.
+          description: Stable correction reference. Trim leading and trailing Unicode whitespace using
+            Go strings.TrimSpace rules. A refund or correction requires a nonempty normalized value of
+            at most 160 UTF-8 bytes. Omit for a sale.
         event_type:
           type: string
           enum:

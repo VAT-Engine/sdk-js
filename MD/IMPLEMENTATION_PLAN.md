@@ -357,3 +357,36 @@ The [PR #6 fixture follow-up](https://github.com/VAT-Engine/sdk-js/pull/6#discus
 The JS-01 acceptance baseline used OpenAPI SHA-256 `5158c7c19479d3e6db0e5617b249c7520177778dbabed8a8975c17319275f065`. On 2026-11-28 the canonical public OpenAPI was verified at `968ad8804d7ef5a1192548015b31c90a3fc14b6a08c677708f51fc7ef52ecc95`. The [updated pin](../contract/manifest.json) changes only the 403 response for locking or marking a Union OSS period as filed. Both sandbox denial fixtures verify the required detail. The operation set and replay policy match the prior pin.
 
 npm package publication requires namespace resolution and a separate decision.
+
+### 2026-11-30 public CORE description synchronization
+
+The [published OpenAPI](https://vat-engine.app/openapi.yaml) returned HTTP 200 and matched the approved
+SHA-256 `d77c47d69b3bc81b1e169265e12b0d3304e8cef40865b2f0f90432242326e127`. Exact parsed comparison
+against `55486627750498566b07bfb09941ffaea5772fe06657879ce6793c86f8d0502e` found only the three
+descriptions on committed supply order, line and correction references. The catalog fingerprints the
+revised request schema. All 55 operations, 14 SDK modules, public types, numeric metadata, access
+policies and replay rules are unchanged. Generated TypeScript differs only in comments.
+
+Offline verification covered 23 cases, 35 exchanges, all 14 Direct supply-reference vectors and 13
+tooling tests. The Node 26.13.1 Direct suite passed 164 tests, lint, type checking, deterministic
+generation, and the 35-file packed ESM, CommonJS and TypeScript consumer checks. The durable v1
+validator and persisted contract identifier remain byte-identical, including the identity used by
+stored envelopes and continuation policies. The durable corpus records the current description-only
+OpenAPI digest separately. [Durable corpus](../contract/durable/v1/README.md)
+
+The synchronized pin awaits independent PR review. Gate A and Gate B acceptance remain tied to
+the historical archive digests, with separate artifact verification and owner approval needed for
+any newly built release archives.
+
+Local PostgreSQL 18.7 enqueue passed 15/15 on Node 26.13.1. The first worker run observed three
+HTTPS preflights in a four-start exhaustion assertion. This result is retained for review with the
+unchanged worker and its existing timing diagnostics follow-up. The full hosted CI matrix verifies
+the synchronization independently.
+
+The PR #30 compatibility guard fixes the durable v1 identity and accepts only the two reviewed
+OpenAPI digests above. Both artifacts reproduced the same validator from standalone public files.
+A third OpenAPI with a changed server origin passed offline contract assembly and verification with
+its refreshed manifest but failed durable generation before writing output. The permanent regression
+also rejects rewriting the v1 identity. Local verification passed deterministic generation,
+13 contract tooling tests, 165 SDK tests, lint, type checking, and the packed consumer checks.
+The guard awaits exact-head CI and independent review.
