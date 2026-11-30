@@ -164,6 +164,7 @@ function timedWorker(t, remote, binding, job, label, options = {}, dependent, ad
 
   return {
     instance,
+    mark,
     async check(assertions) {
       try {
         await assertions();
@@ -188,6 +189,69 @@ function timedWorker(t, remote, binding, job, label, options = {}, dependent, ad
       }
     },
   };
+}
+
+async function checkPreflightExhaustion(t, label, delayedStarts) {
+  const ordinal = (key) => Number(key?.match(/^synthetic-preflight-(\d+)$/u)?.[1]);
+  const remote = await peer(t, { preflight(res, _context, headers) {
+    timing.mark("peer:preflight", ordinal(headers["x-api-key"]));
+    send(res, 503, { detail: "synthetic outage" });
+  } });
+  const binding = await enroll(remote);
+  const job = await enqueue(binding, "sale");
+  let starts = 0;
+  let postDispatches = 0;
+  const dispatched = [];
+  const nativeFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    if (url === remote.baseUrl + "/v1/auth/context") {
+      const number = ordinal(new globalThis.Headers(init.headers).get("x-api-key"));
+      dispatched.push(number);
+      timing.mark("fetch:start", number);
+    } else if (url === remote.baseUrl + "/v1/supplies") {
+      postDispatches++;
+      timing.mark("fetch:post");
+    }
+    return nativeFetch(url, init);
+  });
+  const timing = timedWorker(t, remote, binding, job, label, {
+    resolveCredential: async () => {
+      timing.mark("credential:resolved", starts);
+      return "synthetic-preflight-" + starts;
+    },
+  }, undefined, {
+    ...storage,
+    async startPreflight(...args) {
+      const number = ++starts;
+      const committed = await storage.startPreflight(...args);
+      if (number <= delayedStarts) {
+        assert.equal(committed, true);
+        timing.mark("startPreflight:committed_before_delay", number);
+        await delay(execution.preflightMs + 250);
+      }
+      return committed;
+    },
+  });
+
+  await timing.check(async () => {
+    timing.instance.start();
+    const terminal = await workState(binding, job, "needs_attention");
+    assert.deepEqual(await timing.instance.stop(), { drained: true });
+    const row = await observation(binding, job);
+    assert.equal(row.preflights, execution.preflightStarts);
+    assert.equal(row.permits, 0);
+    assert.equal(row.uncertain, false);
+    assert.equal(terminal.receipt, null);
+    assert.equal(postDispatches, 0);
+    assert.equal(remote.posts.length, 0);
+    assert.deepEqual(await attempts(binding, job), []);
+    const observed = new Set(remote.preflights.map(headers => ordinal(headers["x-api-key"])));
+    // A charged start can expire before Fetch, and Fetch can abort before the peer sees it.
+    assert.ok(dispatched.every(number => number > delayedStarts && number <= row.preflights));
+    assert.equal(new Set(dispatched).size, dispatched.length);
+    assert.ok([...observed].every(number => dispatched.includes(number)));
+    if (!delayedStarts) assert.ok(observed.size >= 2, "The peer must see two distinct preflight starts");
+  });
 }
 
 test("real PostgreSQL and native HTTPS durable worker", async t => {
@@ -363,47 +427,11 @@ test("real PostgreSQL and native HTTPS durable worker", async t => {
     assert.deepEqual((await attempts(binding, job)).map(r => r.outcome), ["rejected", "accepted"]);
   });
 
-  await t.test("eligible preflight retries are bounded and never charge POST permits", async t => {
-    const remote = await peer(t, { preflight(res) { send(res, 503, { detail: "synthetic outage" }); } });
-    const binding = await enroll(remote);
-    const job = await enqueue(binding, "sale");
-    const timing = timedWorker(t, remote, binding, job, "preflight-exhaustion");
-    await timing.check(async () => {
-      timing.instance.start();
-      await workState(binding, job, "needs_attention");
-      assert.equal(remote.preflights.length, execution.preflightStarts);
-      assert.equal((await observation(binding, job)).preflights, execution.preflightStarts);
-      assert.equal(remote.posts.length, 0);
-    });
-  });
+  await t.test("eligible preflight retries are bounded and never charge POST permits", t =>
+    checkPreflightExhaustion(t, "preflight-exhaustion", 0));
 
-  await t.test("a committed preflight start can expire before the peer observes a request", async t => {
-    const remote = await peer(t, { preflight(res) { send(res, 503, { detail: "synthetic outage" }); } });
-    const binding = await enroll(remote);
-    const job = await enqueue(binding, "sale");
-    let starts = 0;
-    const adapter = {
-      ...storage,
-      async startPreflight(...args) {
-        const result = await storage.startPreflight(...args);
-        if (++starts === 1) {
-          assert.equal(result, true);
-          await delay(execution.preflightMs + 250);
-        }
-        return result;
-      },
-    };
-    const instance = worker(t, binding, {}, adapter);
-    instance.start();
-    await workState(binding, job, "needs_attention");
-    await instance.stop();
-    const row = await observation(binding, job);
-    assert.equal(row.preflights, execution.preflightStarts);
-    assert.equal(remote.preflights.length, execution.preflightStarts - 1);
-    assert.equal(row.permits, 0);
-    assert.equal(remote.posts.length, 0);
-    assert.deepEqual(await attempts(binding, job), []);
-  });
+  await t.test("committed preflight starts can expire without invoking Fetch", t =>
+    checkPreflightExhaustion(t, "preflight-ack-expiry", 2));
 
   await t.test("terminal preflight outcomes cannot consume a permit", async t => {
     for (const enabled of [false, true]) {
