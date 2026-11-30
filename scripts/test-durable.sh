@@ -25,7 +25,10 @@ elif [[ $# -eq 2 && "$1" == --candidate ]]; then
     cp -- "$2/$file" "$scratch/"
     label=$kind
     if [[ "$kind" == durable-postgres ]]; then label=postgres; fi
-    printf '[{"filename":"%s","version":"0.1.0-alpha.3"}]\n' "$file" > "$scratch/$label-pack.json"
+    manifest=$(tar -xOzf "$scratch/$file" package/package.json)
+    tar -tzf "$scratch/$file" | jq -Rn --arg filename "$file" --argjson manifest "$manifest" \
+      '[{filename: $filename, name: $manifest.name, version: $manifest.version,
+         files: [inputs | {path: sub("^package/"; "")}]}]' > "$scratch/$label-pack.json"
   done
 else
   echo "Usage: $0 [--candidate archive-directory]" >&2
