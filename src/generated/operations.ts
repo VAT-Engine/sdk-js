@@ -2603,9 +2603,11 @@ export interface components {
             evidence?: Record<string, never>;
             /** @description Provide an explicit value for an IOSS preview. */
             excise_goods?: boolean;
-            /** @description Required for a refund or correction. Omit for a sale. */
+            /** @description Stable correction reference. Trim leading and trailing Unicode whitespace using Go strings.TrimSpace rules. A refund or correction requires a nonempty normalized value of at most 160 UTF-8 bytes. Omit for a sale. */
             external_event_id?: string;
+            /** @description Stable line reference. Trim leading and trailing Unicode whitespace using Go strings.TrimSpace rules. The normalized value must be nonempty and at most 160 UTF-8 bytes. */
             external_line_id: string;
+            /** @description Stable order reference. Trim leading and trailing Unicode whitespace using Go strings.TrimSpace rules. The normalized value must be nonempty and at most 160 UTF-8 bytes. */
             external_order_id: string;
             fixed_establishment_country?: string;
             /**

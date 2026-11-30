@@ -1,6 +1,7 @@
 {
   "formatVersion": 1,
   "contractSha256": "55486627750498566b07bfb09941ffaea5772fe06657879ce6793c86f8d0502e",
+  "openapiDocumentationSha256": "d77c47d69b3bc81b1e169265e12b0d3304e8cef40865b2f0f90432242326e127",
   "operation": "POST /v1/supplies",
   "bindings": {
     "merchant-a": {

@@ -6,9 +6,13 @@ import { URL } from "node:url";
 import { parse } from "yaml";
 
 const contract = readFileSync(new URL("../contract/openapi.yaml", import.meta.url));
+const { contractSha256, openapiDocumentationSha256 } = JSON.parse(
+  readFileSync(new URL("../contract/durable/v1/cases.json", import.meta.url), "utf8"),
+);
+assert.equal(createHash("sha256").update(contract).digest("hex"), openapiDocumentationSha256 ?? contractSha256,
+  "Durable schema generation requires the reviewed OpenAPI for the v1 contract");
 const document = parse(contract.toString("utf8"));
 const content = document.paths["/v1/supplies"].post.requestBody.content["application/json"];
-const contractSha256 = createHash("sha256").update(contract).digest("hex");
 
 // The Direct codec enforces numeric formats and bounds exactly before this structural validator runs.
 function resolve(node) {
