@@ -60,6 +60,7 @@ function reply(res, vector, success = "accepted") {
 async function peer(t, handlers = {}) {
   const posts = [];
   const preflights = [];
+  const preflightTimes = [];
   const unexpected = [];
   const failures = [];
   const server = createServer({ key: readFileSync("worker-key.pem"), cert: readFileSync("worker-cert.pem") },
@@ -67,6 +68,7 @@ async function peer(t, handlers = {}) {
       try {
         if (req.method === "GET" && req.url === "/qa/v1/auth/context") {
           preflights.push(req.headers);
+          preflightTimes.push(performance.now());
           const supported = { context_id: context, environment: "production", scopes: ["full"] };
           if (handlers.preflight) await handlers.preflight(res, supported, req.headers);
           else send(res, 200, supported, { "cache-control": "no-store" });
@@ -96,7 +98,7 @@ async function peer(t, handlers = {}) {
     assert.deepEqual(unexpected, []);
     assert.deepEqual(failures, []);
   });
-  return { baseUrl: "https://127.0.0.1:" + server.address().port + "/qa", posts, preflights };
+  return { baseUrl: "https://127.0.0.1:" + server.address().port + "/qa", posts, preflights, preflightTimes };
 }
 
 function enroll(remote) {
@@ -132,6 +134,59 @@ async function attempts(binding, job) {
   return (await pool.query(`SELECT id, outcome, request_digest, lease_epoch::text AS epoch, send_until
     FROM vat_durable.dispatch_attempt WHERE (binding_id,job_id)=($1,$2) ORDER BY lease_epoch`,
   [binding.id, job.jobId])).rows;
+}
+
+function timedWorker(t, remote, binding, job, label, options = {}, dependent) {
+  const started = performance.now();
+  const elapsed = at => Math.round(at - started);
+  const phases = [];
+  const mark = (phase, reason) => phases.push({ phase, ms: elapsed(performance.now()), reason });
+  const record = method => async (...args) => {
+    mark(method + ":start");
+    try {
+      const result = await storage[method](...args);
+      mark(method + ":ack");
+      return result;
+    } catch (error) {
+      mark(method + ":rejected");
+      throw error;
+    }
+  };
+  const adapter = { ...storage, startPreflight: record("startPreflight"), beginDispatch: record("beginDispatch") };
+  const instance = worker(t, binding, {
+    ...options,
+    onDiagnostic(event) {
+      mark("diagnostic", event.reason);
+      options.onDiagnostic?.(event);
+    },
+  }, adapter);
+
+  return {
+    instance,
+    async check(assertions) {
+      try {
+        await assertions();
+      } catch (failure) {
+        mark("assertion_failure");
+        try {
+          const { drained } = await instance.stop(500);
+          function summary(row) {
+            const { state, permits, preflights, epoch, uncertain, reason } = row;
+            return { state, permits, preflights, epoch, uncertain, reason };
+          }
+          const jobState = summary(await observation(binding, job));
+          const dependentState = dependent && summary(await observation(binding, dependent));
+          const outcomes = (await attempts(binding, job)).map(({ outcome, epoch }) => ({ outcome, epoch }));
+          t.diagnostic(JSON.stringify({ label, drained, phases, preflightMs: remote.preflightTimes.map(elapsed),
+            postMs: remote.posts.map(({ at }) => elapsed(at)), jobState, dependentState, outcomes }));
+        } catch {
+          t.diagnostic(JSON.stringify({ label, phases, snapshot: "unavailable",
+            preflightMs: remote.preflightTimes.map(elapsed), postMs: remote.posts.map(({ at }) => elapsed(at)) }));
+        }
+        throw failure;
+      }
+    },
+  };
 }
 
 test("real PostgreSQL and native HTTPS durable worker", async t => {
@@ -311,11 +366,42 @@ test("real PostgreSQL and native HTTPS durable worker", async t => {
     const remote = await peer(t, { preflight(res) { send(res, 503, { detail: "synthetic outage" }); } });
     const binding = await enroll(remote);
     const job = await enqueue(binding, "sale");
-    worker(t, binding).start();
+    const timing = timedWorker(t, remote, binding, job, "preflight-exhaustion");
+    await timing.check(async () => {
+      timing.instance.start();
+      await workState(binding, job, "needs_attention");
+      assert.equal(remote.preflights.length, execution.preflightStarts);
+      assert.equal((await observation(binding, job)).preflights, execution.preflightStarts);
+      assert.equal(remote.posts.length, 0);
+    });
+  });
+
+  await t.test("a committed preflight start can expire before the peer observes a request", async t => {
+    const remote = await peer(t, { preflight(res) { send(res, 503, { detail: "synthetic outage" }); } });
+    const binding = await enroll(remote);
+    const job = await enqueue(binding, "sale");
+    let starts = 0;
+    const adapter = {
+      ...storage,
+      async startPreflight(...args) {
+        const result = await storage.startPreflight(...args);
+        if (++starts === 1) {
+          assert.equal(result, true);
+          await delay(execution.preflightMs + 250);
+        }
+        return result;
+      },
+    };
+    const instance = worker(t, binding, {}, adapter);
+    instance.start();
     await workState(binding, job, "needs_attention");
-    assert.equal(remote.preflights.length, execution.preflightStarts);
-    assert.equal((await observation(binding, job)).preflights, execution.preflightStarts);
+    await instance.stop();
+    const row = await observation(binding, job);
+    assert.equal(row.preflights, execution.preflightStarts);
+    assert.equal(remote.preflights.length, execution.preflightStarts - 1);
+    assert.equal(row.permits, 0);
     assert.equal(remote.posts.length, 0);
+    assert.deepEqual(await attempts(binding, job), []);
   });
 
   await t.test("terminal preflight outcomes cannot consume a permit", async t => {
@@ -365,25 +451,29 @@ test("real PostgreSQL and native HTTPS durable worker", async t => {
         const refund = await enqueue(binding, "refund", job.jobId);
         const events = [];
         const policy = enabled ? continuation(binding) : undefined;
-        const instance = worker(t, binding, { continuation: policy, onDiagnostic: event => events.push(event) });
-        instance.start();
-        const terminal = await workState(binding, job, rejected ? "needs_attention" : "outcome_unknown");
-        await instance.stop();
-        assert.equal(terminal.receipt, null);
-        assert.equal(remote.posts.length, 1, String(status));
-        assert.equal(remote.preflights.length, 1, String(status));
-        const row = await observation(binding, job);
-        assert.equal(row.permits, 1);
-        assert.equal(row.preflights, 1);
-        assert.equal(row.uncertain, !rejected);
-        assert.deepEqual((await attempts(binding, job)).map(attempt => attempt.outcome),
-          [rejected ? "rejected" : "unknown"]);
-        assert.equal(await storage.claimDue({ bindingIds: [binding.id], execution, continuation: policy }), null);
-        const dependent = await observation(binding, refund);
-        assert.equal(dependent.state, "waiting_dependency");
-        assert.equal(dependent.envelope.frozen, null);
-        assert.equal(dependent.permits, 0);
-        assert.doesNotMatch(JSON.stringify(events), /untrusted server detail|synthetic-worker-key|fixture-order/u);
+        const timing = timedWorker(t, remote, binding, job, `terminal-${status}-continuation-${enabled}`,
+          { continuation: policy, onDiagnostic: event => events.push(event) }, refund);
+        const { instance } = timing;
+        await timing.check(async () => {
+          instance.start();
+          const terminal = await workState(binding, job, rejected ? "needs_attention" : "outcome_unknown");
+          await instance.stop();
+          assert.equal(terminal.receipt, null);
+          assert.equal(remote.posts.length, 1, String(status));
+          assert.equal(remote.preflights.length, 1, String(status));
+          const row = await observation(binding, job);
+          assert.equal(row.permits, 1);
+          assert.equal(row.preflights, 1);
+          assert.equal(row.uncertain, !rejected);
+          assert.deepEqual((await attempts(binding, job)).map(attempt => attempt.outcome),
+            [rejected ? "rejected" : "unknown"]);
+          assert.equal(await storage.claimDue({ bindingIds: [binding.id], execution, continuation: policy }), null);
+          const dependent = await observation(binding, refund);
+          assert.equal(dependent.state, "waiting_dependency");
+          assert.equal(dependent.envelope.frozen, null);
+          assert.equal(dependent.permits, 0);
+          assert.doesNotMatch(JSON.stringify(events), /untrusted server detail|synthetic-worker-key|fixture-order/u);
+        });
       }
     }
   });
@@ -401,16 +491,20 @@ test("real PostgreSQL and native HTTPS durable worker", async t => {
         const binding = await enroll(remote);
         const job = await enqueue(binding, "sale");
         const policy = enabled ? continuation(binding) : undefined;
-        const instance = worker(t, binding, { continuation: policy });
-        instance.start();
-        const final = await workState(binding, job, enabled ? "delivered" : "outcome_unknown");
-        await instance.stop();
-        assert.equal(remote.posts.length, enabled ? 2 : 1);
-        assert.equal(remote.preflights.length, remote.posts.length);
-        assert.ok(remote.posts.every(post => post.text === fixtureWireV2(vectors.get("sale").frozen.bodyUtf8)));
-        assert.deepEqual((await attempts(binding, job)).map(attempt => attempt.outcome),
-          enabled ? ["unknown", "accepted"] : ["unknown"]);
-        assert.equal(final.receipt?.result ?? null, enabled ? "duplicate" : null);
+        const timing = timedWorker(t, remote, binding, job, `receipt-${status}-continuation-${enabled}`,
+          { continuation: policy });
+        const { instance } = timing;
+        await timing.check(async () => {
+          instance.start();
+          const final = await workState(binding, job, enabled ? "delivered" : "outcome_unknown");
+          await instance.stop();
+          assert.equal(remote.posts.length, enabled ? 2 : 1);
+          assert.equal(remote.preflights.length, remote.posts.length);
+          assert.ok(remote.posts.every(post => post.text === fixtureWireV2(vectors.get("sale").frozen.bodyUtf8)));
+          assert.deepEqual((await attempts(binding, job)).map(attempt => attempt.outcome),
+            enabled ? ["unknown", "accepted"] : ["unknown"]);
+          assert.equal(final.receipt?.result ?? null, enabled ? "duplicate" : null);
+        });
       }
     }
   });
