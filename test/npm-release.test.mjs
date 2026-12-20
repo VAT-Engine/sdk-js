@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import process from "node:process";
 import { test } from "node:test";
 import { URL } from "node:url";
@@ -11,7 +14,7 @@ import { verifyReleaseProvenance } from "../scripts/verify-release-provenance.mj
 const root = new URL("../", import.meta.url);
 const readWorkflow = (name) => parse(readFileSync(new URL(`.github/workflows/${name}.yml`, root), "utf8"));
 
-test("the candidate workflow cannot publish and the manual publisher is disabled", () => {
+test("only the protected, explicitly enabled manual workflow can publish", () => {
   const producer = readWorkflow("npm-candidate");
   const publisher = readWorkflow("npm-release");
   assert.deepEqual(producer.permissions, { contents: "read" });
@@ -19,7 +22,13 @@ test("the candidate workflow cannot publish and the manual publisher is disabled
   assert.deepEqual(Object.keys(publisher.on), ["workflow_dispatch"]);
   assert.deepEqual(publisher.permissions, {});
   assert.deepEqual(Object.keys(publisher.jobs), ["publish"]);
-  assert.match(publisher.jobs.publish.if, /^false && /u);
+  assert.match(publisher.jobs.publish.if, /github\.ref == 'refs\/heads\/main'/u);
+  assert.match(publisher.jobs.publish.if, /vars\.SDK_NPM_PUBLISH_ENABLED == 'true'/u);
+  assert.match(publisher.jobs.publish.if, /inputs\.package == 'sdk' && vars\.SDK_NPM_FIRST_DIRECT_ENABLED == 'true'/u);
+  assert.match(publisher.jobs.publish.if, /inputs\.authentication == 'oidc' && vars\.SDK_NPM_FIRST_DIRECT_ENABLED != 'true'/u);
+  const secretSteps = publisher.jobs.publish.steps.filter(step => step.env?.SDK_NPM_FIRST_DIRECT_TOKEN);
+  assert.equal(secretSteps.length, 1);
+  assert.match(secretSteps[0].env.SDK_NPM_FIRST_DIRECT_TOKEN, /inputs\.authentication == 'first-direct'/u);
   assert.match(publisher.jobs.publish.if, /github\.ref_protected/u);
   assert.match(publisher.jobs.publish.if, /vars\.SDK_NPM_RELEASE_COMMIT == github\.sha/u);
   assert.equal(publisher.jobs.publish.environment, "npm-release");
@@ -28,6 +37,82 @@ test("the candidate workflow cannot publish and the manual publisher is disabled
     cwd: root, env: { ...process.env, GITHUB_ACTIONS: "false" }, encoding: "utf8",
   });
   assert.equal(disabled.status, 1, disabled.stderr);
+});
+
+test("first Direct release sends its secret only to publish after confirming both registry paths are absent", () => {
+  const directory = mkdtempSync(join(tmpdir(), "npm-first-direct-"));
+  try {
+    const stub = join(directory, "stub");
+    writeFileSync(stub, `#!/bin/bash
+set -eu
+test -z "\${SDK_NPM_FIRST_DIRECT_TOKEN:-}"
+case "\${0##*/}" in
+  node)
+    test -z "\${NODE_AUTH_TOKEN:-}"
+    if [[ "$1" == --version ]]; then printf '%s\\n' v26.13.1; fi ;;
+  curl)
+    test -z "\${NODE_AUTH_TOKEN:-}"
+    case "\${!#}" in
+      */0.1.0) printf 404 ;;
+      https://registry.npmjs.org/%40vat-engine%2Fsdk) printf '%s' "$PACKAGE_STATUS" ;;
+      *) exit 91 ;;
+    esac ;;
+  npm)
+    case "$1" in
+      --version) printf '%s\\n' 11.20.0 ;;
+      root) printf '%s\\n' /unused ;;
+      publish)
+        [[ "$*" == *" --tag latest --provenance "* ]]
+        [[ "\${NODE_AUTH_TOKEN:-}" == "$EXPECTED_AUTH" ]]
+        exit 73 ;;
+      *) exit 92 ;;
+    esac ;;
+esac
+`, { mode: 0o700 });
+    for (const command of ["node", "curl", "npm"]) {
+      symlinkSync(stub, join(directory, command));
+    }
+    const archive = "synthetic release bytes";
+    writeFileSync(join(directory, "vat-engine-sdk-0.1.0.tgz"), archive);
+    const commit = "b".repeat(40);
+    const run = (overrides = {}) => spawnSync("bash", ["scripts/publish-reviewed-package.sh", directory], {
+      cwd: root,
+      env: {
+        ...process.env,
+        PATH: directory + ":" + process.env.PATH,
+        GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REPOSITORY: "VAT-Engine/sdk-js",
+        GITHUB_REF: "refs/heads/main", GITHUB_REF_PROTECTED: "true", GITHUB_SHA: commit,
+        SDK_NPM_PUBLISH_ENABLED: "true", SDK_NPM_RELEASE_COMMIT: commit,
+        ACTIONS_ID_TOKEN_REQUEST_URL: "fixture", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "fixture",
+        RELEASE_PACKAGE: "sdk", SDK_NPM_AUTHENTICATION: "first-direct", SDK_NPM_FIRST_DIRECT_ENABLED: "true",
+        SDK_NPM_FIRST_DIRECT_TOKEN: "fixture-secret", EXPECTED_AUTH: "fixture-secret", PACKAGE_STATUS: "404",
+        APPROVED_SHA256: createHash("sha256").update(archive).digest("hex"),
+        APPROVED_SHA512: createHash("sha512").update(archive).digest("hex"),
+        ...overrides,
+      },
+      encoding: "utf8",
+    });
+    let outcome = run();
+    assert.equal(outcome.status, 73, outcome.stderr);
+    outcome = run({ SDK_NPM_AUTHENTICATION: "oidc", SDK_NPM_FIRST_DIRECT_ENABLED: "false", EXPECTED_AUTH: "" });
+    assert.equal(outcome.status, 73, outcome.stderr);
+    for (const overrides of [
+      { SDK_NPM_FIRST_DIRECT_ENABLED: "false" },
+      { RELEASE_PACKAGE: "durable" },
+      { SDK_NPM_AUTHENTICATION: "oidc" },
+      { GITHUB_REF: "refs/heads/staging" },
+      { SDK_NPM_FIRST_DIRECT_TOKEN: "" },
+      { PACKAGE_STATUS: "200" },
+      { PACKAGE_STATUS: "503" },
+      { APPROVED_SHA512: "0".repeat(128) },
+    ]) {
+      outcome = run(overrides);
+      assert.equal(outcome.status, 1, JSON.stringify(overrides) + outcome.stderr);
+      assert.doesNotMatch(outcome.stdout + outcome.stderr, /fixture-secret/u);
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test("the publisher only accepts a successful manual candidate run for the exact main commit", () => {

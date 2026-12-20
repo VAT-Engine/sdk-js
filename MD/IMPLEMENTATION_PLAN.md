@@ -401,3 +401,10 @@ are recorded in the release-preparation PR and require independent artifact revi
 The documentation review requires release-neutral instructions inside each archive and verified
 provenance tied to the exact package, tarball, release commit, protected ref and publishing workflow.
 Archive qualification will use the replacement hashes after these corrections.
+
+
+The owner approved a short-lived credential for the first Direct `0.1.0` release from protected
+`main`. The release workflow binds this path to the exact approved archive, checks npm for an
+existing package and verifies GitHub provenance. OIDC remains the default. The release PR and
+exact main candidate run provide verification evidence. npm documentation links depend on
+verified registry availability.
