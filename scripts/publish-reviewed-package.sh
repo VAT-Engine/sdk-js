@@ -10,18 +10,32 @@ test "${SDK_NPM_PUBLISH_ENABLED:-}" = true
 test "${SDK_NPM_RELEASE_COMMIT:-}" = "$GITHUB_SHA"
 test -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}"
 test -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}"
+# Keep the environment secret out of verification subprocesses.
+first_direct_token=${SDK_NPM_FIRST_DIRECT_TOKEN:-}
+unset NODE_AUTH_TOKEN NPM_TOKEN SDK_NPM_FIRST_DIRECT_TOKEN
 test "$(node --version)" = v26.13.1
 test "$(npm --version)" = 11.20.0
-unset NODE_AUTH_TOKEN NPM_TOKEN
 [[ "$APPROVED_SHA256" =~ ^[0-9a-f]{64}$ && "$APPROVED_SHA512" =~ ^[0-9a-f]{128}$ ]]
 
-archives=$(realpath -e -- "$1")
-node scripts/verify-release-artifacts.mjs "$archives" "$GITHUB_SHA"
 entry=$(jq -ce --arg key "$RELEASE_PACKAGE" '.[$key] | objects' scripts/npm-release-packages.json)
 name=$(jq -r '.name' <<< "$entry")
 version=$(jq -r '.version' <<< "$entry")
 tag=$(jq -r '.tag' <<< "$entry")
 filename=$(jq -r '.filename' <<< "$entry")
+authentication=${SDK_NPM_AUTHENTICATION:-oidc}
+case "$authentication" in
+  oidc) unset first_direct_token ;;
+  first-direct)
+    if [[ "${SDK_NPM_FIRST_DIRECT_ENABLED:-}" != true || "$name" != @vat-engine/sdk ||
+          "$version" != 0.1.0 || "$tag" != latest ]]; then
+      printf 'First-release authentication is restricted to the approved Direct 0.1.0 release.\n' >&2
+      exit 1
+    fi
+    ;;
+  *) printf 'Unsupported npm release authentication.\n' >&2; exit 1 ;;
+esac
+archives=$(realpath -e -- "$1")
+node scripts/verify-release-artifacts.mjs "$archives" "$GITHUB_SHA"
 archive="$archives/$filename"
 registry=https://registry.npmjs.org
 escaped=$(jq -nr --arg name "$name" '$name | @uri')
@@ -51,7 +65,18 @@ case "$status" in
   200) jq -e --arg expected "$expected" '.dist.integrity == $expected' "$response" >/dev/null ;;
   404)
     check_bytes
-    npm publish "$archive" --ignore-scripts --access public --tag "$tag" --provenance --registry "$registry"
+    if [[ "$authentication" == first-direct ]]; then
+      # An existing package must use Trusted Publishing. Check the package as well as the version.
+      package_status=$(curl --silent --show-error --max-time 25 -o /dev/null -w '%{http_code}' "$registry/$escaped")
+      if [[ "$package_status" != 404 || -z "$first_direct_token" ]]; then
+        printf 'First-release authentication requires an absent package and the environment secret.\n' >&2
+        exit 1
+      fi
+      NODE_AUTH_TOKEN="$first_direct_token" npm publish "$archive" --ignore-scripts --access public --tag "$tag" --provenance --registry "$registry"
+      unset first_direct_token
+    else
+      npm publish "$archive" --ignore-scripts --access public --tag "$tag" --provenance --registry "$registry"
+    fi
     ;;
   *) printf 'Registry returned HTTP %s. Reconcile the version before retrying.\n' "$status" >&2; exit 1 ;;
 esac
