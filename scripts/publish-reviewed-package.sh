@@ -83,11 +83,32 @@ case "$status" in
     ;;
   *) printf 'Registry returned HTTP %s. Reconcile the version before retrying.\n' "$status" >&2; exit 1 ;;
 esac
-curl -fsS --retry 3 --retry-all-errors --retry-max-time 60 --max-time 25 "$registry/$escaped/$version" |
-  jq -e --arg expected "$expected" --arg name "$name" --arg version "$version" \
-    '.name == $name and .version == $version and .dist.integrity == $expected' >/dev/null
-curl -fsS --retry 3 --max-time 25 "$registry/$escaped" |
-  jq -e --arg tag "$tag" --arg version "$version" '."dist-tags"[$tag] == $version' >/dev/null
+# npm can acknowledge publication before the version is available to install.
+# Only poll the public registry here. An indexing delay must never trigger another publish.
+visibility_deadline=$((SECONDS + 900))
+wait_for_registry_record() {
+  local url=$1 output=$2 status
+  while :; do
+    status=$(curl --silent --show-error --max-time 10 -o "$output" -w '%{http_code}' "$url")
+    case "$status" in
+      200) return ;;
+      404)
+        if (( SECONDS >= visibility_deadline )); then
+          printf 'Registry metadata is still unavailable. Verify the approved version read-only before retrying.\n' >&2
+          return 1
+        fi
+        sleep 5
+        ;;
+      *) printf 'Registry returned HTTP %s during verification. Reconcile the version before retrying.\n' "$status" >&2; return 1 ;;
+    esac
+  done
+}
+wait_for_registry_record "$registry/$escaped/$version" "$response"
+jq -e --arg expected "$expected" --arg name "$name" --arg version "$version" \
+  '.name == $name and .version == $version and .dist.integrity == $expected' "$response" >/dev/null
+wait_for_registry_record "$registry/$escaped" "$scratch/registry-package.json"
+jq -e --arg tag "$tag" --arg version "$version" '."dist-tags"[$tag] == $version' "$scratch/registry-package.json" >/dev/null
+
 (
   cd "$scratch"
   printf '{"name":"registry-verification","private":true}\n' > package.json
