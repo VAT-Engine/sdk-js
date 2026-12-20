@@ -10,8 +10,8 @@ and `@vat-engine/durable-postgres@0.1.0-alpha.3`.
 
 ## Installation
 
-Install [`@vat-engine/sdk@0.1.0`](https://www.npmjs.com/package/@vat-engine/sdk/v/0.1.0) in your
-server-side application.
+Once `@vat-engine/sdk@0.1.0` is available in the npm registry and its release integrity is
+verified, install the exact version in your server-side application.
 
 ```sh
 npm install @vat-engine/sdk@0.1.0
