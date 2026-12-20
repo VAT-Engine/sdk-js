@@ -53,8 +53,28 @@ case "\${0##*/}" in
   curl)
     test -z "\${NODE_AUTH_TOKEN:-}"
     case "\${!#}" in
-      */0.1.0) printf 404 ;;
-      https://registry.npmjs.org/%40vat-engine%2Fsdk) printf '%s' "$PACKAGE_STATUS" ;;
+      */0.1.0)
+        if [[ -f "$RELEASE_TEST_MARKER" && -f "$RELEASE_TEST_MARKER.waited" ]]; then
+          printf '%s' "$VERSION_METADATA" > "$6"
+          printf 200
+        elif [[ -f "$RELEASE_TEST_MARKER" ]]; then
+          : > "$RELEASE_TEST_MARKER.waited"
+          printf 404
+        else
+          printf 404
+        fi ;;
+      https://registry.npmjs.org/%40vat-engine%2Fsdk)
+        if [[ -f "$RELEASE_TEST_MARKER" ]]; then
+          if [[ -f "$RELEASE_TEST_MARKER.package-waited" ]]; then
+            printf '%s' '{"dist-tags":{"latest":"0.1.0"}}' > "$6"
+            printf 200
+          else
+            : > "$RELEASE_TEST_MARKER.package-waited"
+            printf 404
+          fi
+        else
+          printf '%s' "$PACKAGE_STATUS"
+        fi ;;
       *) exit 91 ;;
     esac ;;
   npm)
@@ -64,12 +84,19 @@ case "\${0##*/}" in
       publish)
         [[ "$*" == *" --tag latest --provenance "* ]]
         [[ "\${NODE_AUTH_TOKEN:-}" == "$EXPECTED_AUTH" ]]
-        exit 73 ;;
+        test ! -f "$RELEASE_TEST_MARKER"
+        if [[ "$MOCK_PUBLISH_SUCCESS" != true ]]; then exit 73; fi
+        : > "$RELEASE_TEST_MARKER" ;;
+      install)
+        test -z "\${NODE_AUTH_TOKEN:-}"
+        test -f "$RELEASE_TEST_MARKER.waited" && test -f "$RELEASE_TEST_MARKER.package-waited"
+        exit 74 ;;
       *) exit 92 ;;
     esac ;;
+  sleep) test "$1" = 5 ;;
 esac
 `, { mode: 0o700 });
-    for (const command of ["node", "curl", "npm"]) {
+    for (const command of ["node", "curl", "npm", "sleep"]) {
       symlinkSync(stub, join(directory, command));
     }
     const archive = "synthetic release bytes";
@@ -86,6 +113,12 @@ esac
         ACTIONS_ID_TOKEN_REQUEST_URL: "fixture", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "fixture",
         RELEASE_PACKAGE: "sdk", SDK_NPM_AUTHENTICATION: "first-direct", SDK_NPM_FIRST_DIRECT_ENABLED: "true",
         SDK_NPM_FIRST_DIRECT_TOKEN: "fixture-secret", EXPECTED_AUTH: "fixture-secret", PACKAGE_STATUS: "404",
+        MOCK_PUBLISH_SUCCESS: "false",
+        RELEASE_TEST_MARKER: join(directory, "published"),
+        VERSION_METADATA: JSON.stringify({
+          name: "@vat-engine/sdk", version: "0.1.0",
+          dist: { integrity: "sha512-" + createHash("sha512").update(archive).digest("base64") },
+        }),
         APPROVED_SHA256: createHash("sha256").update(archive).digest("hex"),
         APPROVED_SHA512: createHash("sha512").update(archive).digest("hex"),
         ...overrides,
@@ -110,6 +143,13 @@ esac
       assert.equal(outcome.status, 1, JSON.stringify(overrides) + outcome.stderr);
       assert.doesNotMatch(outcome.stdout + outcome.stderr, /fixture-secret/u);
     }
+    outcome = run({ MOCK_PUBLISH_SUCCESS: "true", VERSION_METADATA: "{}" });
+    assert.equal(outcome.status, 1, outcome.stderr);
+    rmSync(join(directory, "published"));
+    rmSync(join(directory, "published.waited"));
+
+    outcome = run({ MOCK_PUBLISH_SUCCESS: "true" });
+    assert.equal(outcome.status, 74, outcome.stderr);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

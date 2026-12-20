@@ -86,6 +86,9 @@ and approved tarball SHA-512. It checks the expected repository, protected main 
 commit and publishing workflow in the statement. Sigstore from the pinned npm CLI also verifies
 the same bundle against the Fulcio OIDC issuer, workflow identity and authenticated certificate
 claims for the repository, ref, commit, hosted runner and manual trigger.
+npm may acknowledge the upload before both the version and the package listing appear.
+The workflow polls the public registry for up to five minutes after acknowledgement.
+If either listing is still pending, verify it read-only before taking a release action.
 For a failed or interrupted run, look up the exact registry version first. When bytes already
 match, the workflow can verify the result without sending another publish. If bytes, tags, or
 provenance disagree, stop for owner reconciliation. A successful package stays published if
