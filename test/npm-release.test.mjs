@@ -25,6 +25,7 @@ test("only the protected, explicitly enabled manual workflow can publish", () =>
   assert.match(publisher.jobs.publish.if, /github\.ref == 'refs\/heads\/main'/u);
   assert.match(publisher.jobs.publish.if, /vars\.SDK_NPM_PUBLISH_ENABLED == 'true'/u);
   assert.match(publisher.jobs.publish.if, /inputs\.package == 'sdk' && vars\.SDK_NPM_FIRST_DIRECT_ENABLED == 'true'/u);
+  assert.match(publisher.jobs.publish.if, /inputs\.authentication == 'oidc' && vars\.SDK_NPM_FIRST_DIRECT_ENABLED != 'true'/u);
   const secretSteps = publisher.jobs.publish.steps.filter(step => step.env?.SDK_NPM_FIRST_DIRECT_TOKEN);
   assert.equal(secretSteps.length, 1);
   assert.match(secretSteps[0].env.SDK_NPM_FIRST_DIRECT_TOKEN, /inputs\.authentication == 'first-direct'/u);
@@ -93,11 +94,12 @@ esac
     });
     let outcome = run();
     assert.equal(outcome.status, 73, outcome.stderr);
-    outcome = run({ SDK_NPM_AUTHENTICATION: "oidc", EXPECTED_AUTH: "" });
+    outcome = run({ SDK_NPM_AUTHENTICATION: "oidc", SDK_NPM_FIRST_DIRECT_ENABLED: "false", EXPECTED_AUTH: "" });
     assert.equal(outcome.status, 73, outcome.stderr);
     for (const overrides of [
       { SDK_NPM_FIRST_DIRECT_ENABLED: "false" },
       { RELEASE_PACKAGE: "durable" },
+      { SDK_NPM_AUTHENTICATION: "oidc" },
       { GITHUB_REF: "refs/heads/staging" },
       { SDK_NPM_FIRST_DIRECT_TOKEN: "" },
       { PACKAGE_STATUS: "200" },

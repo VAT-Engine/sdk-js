@@ -24,7 +24,10 @@ tag=$(jq -r '.tag' <<< "$entry")
 filename=$(jq -r '.filename' <<< "$entry")
 authentication=${SDK_NPM_AUTHENTICATION:-oidc}
 case "$authentication" in
-  oidc) unset first_direct_token ;;
+  oidc)
+    test "${SDK_NPM_FIRST_DIRECT_ENABLED:-}" != true
+    unset first_direct_token
+    ;;
   first-direct)
     if [[ "${SDK_NPM_FIRST_DIRECT_ENABLED:-}" != true || "$name" != @vat-engine/sdk ||
           "$version" != 0.1.0 || "$tag" != latest ]]; then

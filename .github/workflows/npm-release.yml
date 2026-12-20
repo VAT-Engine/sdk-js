@@ -38,7 +38,7 @@ jobs:
     if: >-
       github.repository == 'VAT-Engine/sdk-js' && github.ref == 'refs/heads/main' && github.ref_protected &&
       vars.SDK_NPM_PUBLISH_ENABLED == 'true' && vars.SDK_NPM_RELEASE_COMMIT == github.sha &&
-      (inputs.authentication == 'oidc' ||
+      ((inputs.authentication == 'oidc' && vars.SDK_NPM_FIRST_DIRECT_ENABLED != 'true') ||
         (inputs.authentication == 'first-direct' && inputs.package == 'sdk' && vars.SDK_NPM_FIRST_DIRECT_ENABLED == 'true'))
     runs-on: ubuntu-24.04
     environment: npm-release

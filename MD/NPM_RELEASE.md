@@ -43,8 +43,9 @@ commit under review and re-download the artifact after any new commit.
    permissions, with the shortest available expiry and **Bypass 2FA** for CI direct publish.
    Use the narrowest package or scope access npm offers for creating the unpublished package.
    Save it as `SDK_NPM_FIRST_DIRECT_TOKEN` in the protected GitHub environment `npm-release`.
-   Set `SDK_NPM_FIRST_DIRECT_ENABLED=true` only for this run. The workflow passes the token
-   to the publish command and still requires signed GitHub provenance.
+   Set `SDK_NPM_FIRST_DIRECT_ENABLED=true` only for this run. While it is set, the workflow
+   permits only the initial Direct release. It passes the token to the publish command and
+   still requires signed GitHub provenance.
 4. After the run, remove the GitHub secret and bootstrap variable and revoke the npm token.
    Check the version and its provenance first if the run was interrupted. Subsequent releases
    use `oidc`. In the published package's npm settings, configure GitHub Trusted Publishing with
