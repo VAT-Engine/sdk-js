@@ -5,6 +5,14 @@ pinned CORE API, from rate lookup through committed supplies and reporting. Add 
 when an application needs persistent, recoverable delivery of committed sales and corrections.
 Direct calls keep their independent, zero-runtime-dependency installation.
 
+## Install the Direct SDK from npm
+
+Use [`@vat-engine/sdk@0.1.0`](https://www.npmjs.com/package/@vat-engine/sdk/v/0.1.0) for server-side CORE calls.
+
+```sh
+npm install @vat-engine/sdk@0.1.0
+```
+
 ## Install qualified archives
 
 | Package | Qualified local archive | Use |
@@ -13,7 +21,7 @@ Direct calls keep their independent, zero-runtime-dependency installation.
 | `@vat-engine/durable` | `vat-engine-durable-0.1.0-alpha.2.tgz` | Enqueue, worker and adapter interfaces |
 | `@vat-engine/durable-postgres` | `vat-engine-durable-postgres-0.1.0-alpha.2.tgz` | Application-owned PostgreSQL 18 storage |
 
-All three remain unpublished. Use copies of the qualified archives and verify their SHA-256
+The optional durable packages remain unpublished. Use copies of the qualified archives and verify their SHA-256
 before installation. See the [Direct evidence](GATE_A_EVIDENCE.md) and [durable evidence](GATE_B_QUALIFICATION.md)
 for the accepted identities.
 
