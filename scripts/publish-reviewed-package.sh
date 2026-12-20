@@ -85,7 +85,7 @@ case "$status" in
 esac
 # npm can acknowledge publication before the version is available to install.
 # Only poll the public registry here. An indexing delay must never trigger another publish.
-visibility_deadline=$((SECONDS + 300))
+visibility_deadline=$((SECONDS + 900))
 wait_for_registry_record() {
   local url=$1 output=$2 status
   while :; do
