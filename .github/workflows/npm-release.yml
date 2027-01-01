@@ -42,7 +42,7 @@ jobs:
         (inputs.authentication == 'first-direct' && inputs.package == 'sdk' && vars.SDK_NPM_FIRST_DIRECT_ENABLED == 'true'))
     runs-on: ubuntu-24.04
     environment: npm-release
-    timeout-minutes: 12
+    timeout-minutes: 20
     permissions:
       contents: read
       actions: read
